@@ -79,7 +79,8 @@ class TestDocumentedExamples:
         known = {
             "transcript.partial", "transcript.final", "hint.start", "hint.delta",
             "hint.end", "state", "error", "ready", "hello", "profiles", "profile",
-            "sessions", "export",
+            "sessions", "export", "ask.start", "ask.delta", "ask.end", "context",
+            "ask.request", "ask.cancel",
             "hint.request", "hint.cancel", "session.config", "session.start",
             "session.stop", "profiles.request", "profile.request", "profile.save",
             "sessions.request", "session.export", "session.delete",
@@ -88,11 +89,16 @@ class TestDocumentedExamples:
         assert not unknown, f"documented message types the code does not know: {unknown}"
 
     def test_console_command_examples_parse(self) -> None:
-        outbound = {"hint.start", "hint.delta", "hint.end", "profile", "sessions"}
+        outbound = {
+            "hint.start", "hint.delta", "hint.end", "ask.start", "ask.delta",
+            "ask.end", "profile", "sessions",
+        }
         commands = [
             e
             for e in self.examples()
-            if e["type"].startswith(("hint.", "session.", "profiles.", "profile."))
+            if e["type"].startswith(
+                ("hint.", "ask.", "session.", "profiles.", "profile.")
+            )
             and e["type"] not in outbound
         ]
         for example in commands:

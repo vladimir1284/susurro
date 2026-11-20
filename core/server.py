@@ -32,17 +32,26 @@ from websockets.http11 import Response
 from core import protocol as p
 from core.audio import DecodeError, LaneDecoder
 from core.bleed import BleedGate
-from core.llm.base import HintContext, HintGenerator
+from core.llm.base import (
+    AskContext,
+    Assistant,
+    HintContext,
+    HintGenerator,
+    SummaryRequest,
+)
 from core.session import vocabulary
 from core.session.history import (
+    ContextNote,
     Hint,
     HistoryError,
     HistoryStore,
     Line,
+    Question,
     Recording,
     now,
     render_markdown,
 )
+from core.session.memory import ConversationMemory, Job
 from core.session.profiles import Profile, ProfileError, ProfileStore
 from core.session.state import SessionPhase, SessionState, TransitionError
 from core.stt.base import Recognizer, Segment
@@ -80,6 +89,25 @@ HINT_DEADLINE_S = 20.0
 #: either stuck or so loaded that the answer would be useless anyway.
 HINT_FIRST_TOKEN_DEADLINE_S = 8.0
 
+#: A typed answer is read on purpose rather than in a glance, and it is longer,
+#: so its deadlines are looser than a hint's. They still exist for the same
+#: reason: a console saying "writing…" forever is worse than one saying it
+#: failed. Not measured; generous guesses.
+ASK_DEADLINE_S = 60.0
+ASK_FIRST_TOKEN_DEADLINE_S = 15.0
+
+#: A summary nobody is waiting for can take its time, up to a point: one that
+#: has not finished in this long is abandoned and tried again later.
+SUMMARY_DEADLINE_S = 60.0
+
+#: After a failed summary, how long before trying again. A model server that is
+#: down should not be asked again on every line spoken.
+COMPACT_RETRY_S = 30.0
+
+#: Earlier questions and answers a new question is given, so a follow-up has
+#: something to follow.
+ASK_EXCHANGES = 3
+
 #: Microseconds in one audio frame; the unit of a lane's frame clock.
 FRAME_US = p.FRAME_MS * 1000
 
@@ -100,6 +128,64 @@ class _Work:
     kind: str  # "hear" or "end"
     timestamp_us: int = 0
     pcm: bytes = b""
+
+
+@dataclass
+class _Ask:
+    """One typed question, from ``ask.start`` until it is recorded."""
+
+    ask_id: str
+    question: str
+    #: Transcript time it was asked at, for the export.
+    at: float
+    started: float
+    text: str = ""
+    tokens: int = 0
+    ttft_ms: int | None = None
+    #: None while the answer is being written.
+    reason: str | None = None
+
+
+async def consume(
+    stream,
+    *,
+    first_token_s: float,
+    total_s: float,
+    started: float,
+    on_chunk,
+    what: str,
+) -> None:
+    """Read a model stream to its end, under two deadlines.
+
+    Two, because the failures differ. Nothing at all means a stuck or
+    overloaded model; stopping mid-sentence means a dropped connection. Both
+    end the generation rather than leaving the console saying "writing…".
+    ``on_chunk(chunk, index)`` is awaited for each piece of text.
+    """
+    index = 0
+    try:
+        while True:
+            budget = (
+                first_token_s
+                if index == 0
+                else total_s - (time.perf_counter() - started)
+            )
+            if budget <= 0:
+                raise TimeoutError(f"{what} exceeded its {total_s:.0f}s deadline")
+            try:
+                chunk = await asyncio.wait_for(anext(stream), timeout=budget)
+            except StopAsyncIteration:
+                return
+            except TimeoutError as exc:
+                stage = "its first token" if index == 0 else "a further token"
+                raise TimeoutError(f"the model stopped before {stage}") from exc
+            await on_chunk(chunk, index)
+            index += 1
+    finally:
+        # Closing the stream closes the request under it, which is what tells
+        # the model server to stop working on an abandoned generation.
+        with contextlib.suppress(Exception):
+            await stream.aclose()
 
 
 @dataclass
@@ -134,6 +220,16 @@ class Core:
     speculate_min_words: int = 0
     speculate_min_turn_s: float = 0.0
     speculate_skip_while_user_speaks: bool = False
+    #: Questions typed into the console. ``None`` uses the hint generator when
+    #: it can answer them (both shipped backends can).
+    assistant: Assistant | None = None
+    #: What the assistant remembers of a long call: notes on the oldest part,
+    #: the rest word for word. See ``core.session.memory``.
+    memory: ConversationMemory = field(default_factory=ConversationMemory)
+    ask_deadline_s: float = ASK_DEADLINE_S
+    ask_first_token_deadline_s: float = ASK_FIRST_TOKEN_DEADLINE_S
+    summary_deadline_s: float = SUMMARY_DEADLINE_S
+    compact_retry_s: float = COMPACT_RETRY_S
     #: Monotonic seconds. Injectable so tests can move time without sleeping.
     clock: Callable[[], float] = time.monotonic
 
@@ -180,6 +276,15 @@ class Core:
     #: ``stamp``.
     _session_t0: float | None = field(default=None, init=False)
     _lane_clock_us: dict[str, int] = field(default_factory=dict, init=False)
+    #: Questions of the live session, in order, kept so a console that
+    #: reconnects gets the thread back and a follow-up gets the last answers.
+    _asks: list[_Ask] = field(default_factory=list, init=False)
+    _ask_task: asyncio.Task[None] | None = field(default=None, init=False)
+    #: One summary at a time, and only while the model is otherwise idle.
+    _compact_task: asyncio.Task[None] | None = field(default=None, init=False)
+    _compact_retry_at: float = field(default=0.0, init=False)
+    #: A failing summarizer is reported once, not on every retry.
+    _compact_failure_reported: bool = field(default=False, init=False)
 
     # -- auth --------------------------------------------------------------- #
 
@@ -236,6 +341,23 @@ class Core:
         enabled = self.history is not None and self.history.enabled
         entries = self.history.list_sessions() if enabled else []
         return p.sessions(entries, recording=enabled)
+
+    def helper(self) -> Assistant | None:
+        """Whatever answers questions: the configured assistant, else the hint
+        generator if it can."""
+        if self.assistant is not None:
+            return self.assistant
+        if isinstance(self.generator, Assistant):
+            return self.generator
+        return None
+
+    def context_event(self) -> str:
+        return p.context(
+            notes=len(self.memory.notes),
+            literal_lines=len(self.memory.literal),
+            compacting=self._compact_task is not None,
+            omitted=self.memory.view().omitted,
+        )
 
     def state_event(self) -> str:
         return p.state(
@@ -542,6 +664,7 @@ class Core:
             # append-only so the prefix cache survives between hints.
             speaker = "them" if segment.lane == "far" else "me"
             self.transcript.append(f"{speaker}: {segment.text}")
+            self.memory.add(f"{speaker}: {segment.text}")
             self._finals.append(segment)
             if self._recording is not None:
                 self._recording.lines.append(
@@ -559,6 +682,7 @@ class Core:
                 )
             )
             await self.checkpoint()
+            self.maybe_compact()
         else:
             await self.broadcast(
                 p.transcript_partial(segment.lane, segment.text, segment.t)
@@ -577,6 +701,7 @@ class Core:
         finals = list(self._finals)
         live_hint = self.state.active_hint
         hint_text = self._hint_text.get(live_hint, "") if live_hint else ""
+        asks = [dataclasses.replace(ask) for ask in self._asks]
         await connection.send(self.profiles_event())
         await connection.send(self.state_event())
         if self.state.phase is SessionPhase.LIVE:
@@ -596,6 +721,20 @@ class Core:
                 )
                 if hint_text:
                     await connection.send(p.hint_delta(live_hint, hint_text))
+            # The question thread too: it is the part of the screen someone
+            # would most want back.
+            for ask in asks:
+                await connection.send(p.ask_start(ask.ask_id, ask.question))
+                if ask.text:
+                    await connection.send(p.ask_delta(ask.ask_id, ask.text))
+                if ask.reason is not None:
+                    await connection.send(
+                        p.ask_end(
+                            ask.ask_id, ask.reason,  # type: ignore[arg-type]
+                            tokens=ask.tokens, ttft_ms=ask.ttft_ms,
+                        )
+                    )
+            await connection.send(self.context_event())
         try:
             async for message in connection:
                 try:
@@ -652,18 +791,28 @@ class Core:
                     # cancel that finds no active hint would orphan the task
                     # (it kept streaming and holding the model after stop).
                     await self.cancel_hint()
+                    await self.cancel_ask()
+                    await self.cancel_compaction()
                     self.state.stop()
                     await self.finish_recording()
                     self.transcript.clear()
                     self._finals.clear()
                     self.reset_hint_window()
+                    self.memory.reset()
+                    self._asks.clear()
                 case p.HintRequest(mode=mode):
                     await self.request_hint(mode)
                     return
                 case p.HintCancel(hint_id=hint_id):
                     await self.cancel_hint(hint_id)
                     return
-        except (TransitionError, ProfileError, HistoryError) as exc:
+                case p.AskRequest(question=question):
+                    await self.request_ask(question)
+                    return
+                case p.AskCancel(ask_id=ask_id):
+                    await self.cancel_ask(ask_id)
+                    return
+        except (TransitionError, ProfileError, HistoryError, AskUnavailable) as exc:
             await connection.send(p.error(exc.code, str(exc)))
             return
         await self.broadcast(self.state_event())
@@ -795,6 +944,10 @@ class Core:
         self.transcript.clear()
         self._finals.clear()
         self.reset_hint_window()
+        self.memory.reset()
+        self._asks.clear()
+        self._compact_retry_at = 0.0
+        self._compact_failure_reported = False
         self.recognizer.reset()
         self.decoder.reset()
         for detector in (self.detectors or {}).values():
@@ -856,6 +1009,11 @@ class Core:
         """
         if not self.state.accepts_audio or self.state.active_hint is not None:
             return
+        if self.state.active_ask is not None:
+            # A question the user typed is being answered. A speculative hint
+            # would take the model away from it to answer something nobody
+            # asked for yet.
+            return
         for segment in await self.flush_lane("far"):
             await self.emit_segment(segment)
         if not self.transcript:
@@ -884,9 +1042,15 @@ class Core:
 
     async def request_hint(self, mode: str) -> None:
         await self.cancel_hint()
+        # Pressing the hint key mid-answer means the conversation needs the
+        # model now; the question can be asked again.
+        await self.cancel_ask()
         await self.start_hint(mode, "manual")
 
     async def start_hint(self, mode: str, trigger: str) -> None:
+        # A hint never waits behind a summary: the model server has one slot,
+        # and a summary can be done later.
+        await self.cancel_compaction()
         hint_id = self.state.begin_hint()
         self._hint_trigger = trigger
         self._hint_mode = mode
@@ -905,37 +1069,24 @@ class Core:
         )
         tokens = 0
         started = self._hint_started.get(hint_id, time.perf_counter())
+
+        async def on_chunk(chunk: str, index: int) -> None:
+            nonlocal tokens
+            if index == 0:
+                self._hint_ttft[hint_id] = round((time.perf_counter() - started) * 1000)
+            tokens += 1
+            self._hint_text[hint_id] = self._hint_text.get(hint_id, "") + chunk
+            await self.broadcast(p.hint_delta(hint_id, chunk))
+
         try:
-            stream = self.generator.stream(context)
-            while True:
-                # Two deadlines, because the failures differ. Nothing at all
-                # means a stuck or overloaded model; stopping mid-sentence
-                # means a dropped connection. Both end the hint rather than
-                # leaving the console saying "writing…" for the rest of the
-                # call.
-                budget = (
-                    self.first_token_deadline_s
-                    if tokens == 0
-                    else self.hint_deadline_s - (time.perf_counter() - started)
-                )
-                if budget <= 0:
-                    raise TimeoutError(
-                        f"hint exceeded its {self.hint_deadline_s:.0f}s deadline"
-                    )
-                try:
-                    chunk = await asyncio.wait_for(anext(stream), timeout=budget)
-                except StopAsyncIteration:
-                    break
-                except TimeoutError as exc:
-                    stage = "its first token" if tokens == 0 else "a further token"
-                    raise TimeoutError(f"the model stopped before {stage}") from exc
-                if tokens == 0:
-                    self._hint_ttft[hint_id] = round(
-                        (time.perf_counter() - started) * 1000
-                    )
-                tokens += 1
-                self._hint_text[hint_id] = self._hint_text.get(hint_id, "") + chunk
-                await self.broadcast(p.hint_delta(hint_id, chunk))
+            await consume(
+                self.generator.stream(context),
+                first_token_s=self.first_token_deadline_s,
+                total_s=self.hint_deadline_s,
+                started=started,
+                on_chunk=on_chunk,
+                what="hint",
+            )
             # A stream that ends cleanly with nothing in it is not a hint. A
             # reasoning model started with thinking on puts every token in
             # reasoning_content and leaves content empty: the 2026-11-18 replay
@@ -963,6 +1114,7 @@ class Core:
             self._hint_trigger = None
             await self.broadcast(p.hint_end(hint_id, "error"))
             await self.broadcast(p.error("hint_failed", str(exc)))
+            self.maybe_compact()
             return
         if self.state.end_hint(hint_id):
             self._llm_status = "ready"
@@ -973,6 +1125,7 @@ class Core:
             await self.broadcast(
                 p.hint_end(hint_id, "complete", tokens=tokens, ttft_ms=ttft_ms)
             )
+            self.maybe_compact()
 
     async def cancel_hint(self, hint_id: str | None = None) -> None:
         # Look before taking the task: a cancel for a hint that is no longer the
@@ -1009,6 +1162,233 @@ class Core:
         await self.checkpoint()
         self._hint_trigger = None
         await self.broadcast(p.hint_end(active, "cancelled", ttft_ms=ttft_ms))
+
+    # -- questions ------------------------------------------------------------ #
+
+    async def request_ask(self, question: str) -> None:
+        """Answer a question typed into the console, about the call so far.
+
+        It takes the model from a speculative hint (nobody asked for that
+        one yet) and from a summary in progress, but not from a hint the user
+        asked for: that one finishes, and the question waits behind it at the
+        model server.
+        """
+        if not self.state.accepts_audio:
+            raise TransitionError("questions require a live session")
+        if self.helper() is None:
+            raise AskUnavailable("the configured model backend cannot answer questions")
+        await self.cancel_ask()
+        if self._hint_trigger == "speculative":
+            await self.cancel_hint()
+        await self.cancel_compaction()
+        ask = _Ask(
+            ask_id=self.state.begin_ask(),
+            question=question,
+            at=self._finals[-1].t if self._finals else 0.0,
+            started=time.perf_counter(),
+        )
+        self._asks.append(ask)
+        await self.broadcast(p.ask_start(ask.ask_id, question))
+        self._ask_task = asyncio.create_task(self.run_ask(ask))
+
+    def recent_exchanges(self, before: _Ask) -> tuple[tuple[str, str], ...]:
+        done = [
+            (ask.question, ask.text)
+            for ask in self._asks
+            if ask is not before and ask.reason == "complete"
+        ]
+        return tuple(done[-ASK_EXCHANGES:])
+
+    async def run_ask(self, ask: _Ask) -> None:
+        helper = self.helper()
+        assert helper is not None
+        view = self.memory.view()
+        context = AskContext(
+            language=self.state.language or "en",
+            question=ask.question,
+            notes=view.notes,
+            transcript=view.literal,
+            omitted=view.omitted,
+            exchanges=self.recent_exchanges(ask),
+        )
+
+        async def on_chunk(chunk: str, index: int) -> None:
+            if index == 0:
+                ask.ttft_ms = round((time.perf_counter() - ask.started) * 1000)
+            ask.tokens += 1
+            ask.text += chunk
+            await self.broadcast(p.ask_delta(ask.ask_id, chunk))
+
+        try:
+            await consume(
+                helper.answer(context),
+                first_token_s=self.ask_first_token_deadline_s,
+                total_s=self.ask_deadline_s,
+                started=ask.started,
+                on_chunk=on_chunk,
+                what="answer",
+            )
+            if not ask.text.strip():
+                raise ValueError("the model finished without any content")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - surfaced to the console
+            log.exception("question %s failed", ask.ask_id)
+            self._llm_status = "unavailable"
+            self.state.end_ask(ask.ask_id)
+            self._ask_task = None
+            await self.finish_ask(ask, "error")
+            await self.broadcast(p.error("ask_failed", str(exc)))
+            self.maybe_compact()
+            return
+        if self.state.end_ask(ask.ask_id):
+            self._llm_status = "ready"
+            self._ask_task = None
+            await self.finish_ask(ask, "complete")
+            self.maybe_compact()
+
+    async def finish_ask(self, ask: _Ask, reason: str) -> None:
+        ask.reason = reason
+        if self._recording is not None:
+            self._recording.questions.append(
+                Question(
+                    ask_id=ask.ask_id,
+                    question=ask.question,
+                    answer=ask.text,
+                    reason=reason,
+                    at=ask.at,
+                    tokens=ask.tokens,
+                    ttft_ms=ask.ttft_ms,
+                )
+            )
+            await self.checkpoint()
+        await self.broadcast(
+            p.ask_end(
+                ask.ask_id, reason,  # type: ignore[arg-type]
+                tokens=ask.tokens, ttft_ms=ask.ttft_ms,
+            )
+        )
+
+    async def cancel_ask(self, ask_id: str | None = None) -> None:
+        """Stop the answer being written. Same shape as ``cancel_hint``."""
+        task = self._ask_task
+        active = self.state.active_ask
+        if ask_id is not None and ask_id != active:
+            return
+        self._ask_task = None
+        if task is None:
+            return
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        if active is None or not self.state.end_ask(active):
+            return
+        ask = next((a for a in self._asks if a.ask_id == active), None)
+        if ask is not None:
+            # Kept, as far as it got: it was asked for on purpose.
+            await self.finish_ask(ask, "cancelled")
+
+    # -- compaction ----------------------------------------------------------- #
+
+    def maybe_compact(self) -> None:
+        """Start summarizing the oldest part of the call, if it is due and the
+        model is idle.
+
+        Idle means no hint and no question in flight. The model server has
+        one slot: a summary that ran alongside a hint would make the hint wait.
+        So a summary only starts when nothing else is running, and anything
+        that needs the model cancels it (``cancel_compaction``); it is cut
+        again and retried at the next idle moment. Called after every final,
+        and after every hint, answer and summary ends.
+        """
+        if (
+            self._compact_task is not None
+            or not self.state.accepts_audio
+            or self.state.active_hint is not None
+            or self.state.active_ask is not None
+            or self.helper() is None
+            or self.clock() < self._compact_retry_at
+        ):
+            return
+        job = self.memory.pending()
+        if job is None:
+            return
+        self._compact_task = asyncio.create_task(self.run_compaction(job))
+
+    async def run_compaction(self, job: Job) -> None:
+        helper = self.helper()
+        assert helper is not None
+        request = SummaryRequest(
+            language=self.state.language or "en",
+            kind=job.kind,
+            lines=job.lines,
+            notes=job.notes,
+        )
+        parts: list[str] = []
+
+        async def on_chunk(chunk: str, index: int) -> None:
+            del index
+            parts.append(chunk)
+
+        await self.broadcast(self.context_event())
+        try:
+            await consume(
+                helper.summarize(request),
+                first_token_s=self.summary_deadline_s,
+                total_s=self.summary_deadline_s,
+                started=time.perf_counter(),
+                on_chunk=on_chunk,
+                what="summary",
+            )
+            text = "".join(parts)
+            if not text.strip():
+                raise ValueError("the model finished without any content")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - retried, reported once
+            self._compact_task = None
+            self._compact_retry_at = self.clock() + self.compact_retry_s
+            log.warning("summarizing the conversation failed: %s", exc)
+            if not self._compact_failure_reported:
+                self._compact_failure_reported = True
+                await self.broadcast(
+                    p.error(
+                        "compact_failed",
+                        f"could not summarize the earlier conversation: {exc}. "
+                        f"Questions still work; they will see less of the "
+                        f"call until it does.",
+                    )
+                )
+            await self.broadcast(self.context_event())
+            return
+        self._compact_task = None
+        if self.memory.apply(job, text):
+            self._compact_failure_reported = False
+            log.info(
+                "compacted %s: %d notes, %d literal lines",
+                job.kind, len(self.memory.notes), len(self.memory.literal),
+            )
+            if self._recording is not None:
+                self._recording.notes = [
+                    ContextNote(text=n.text, first=n.first, end=n.end, level=n.level)
+                    for n in self.memory.notes
+                ]
+                await self.checkpoint()
+        await self.broadcast(self.context_event())
+        self.maybe_compact()
+
+    async def cancel_compaction(self) -> None:
+        task, self._compact_task = self._compact_task, None
+        if task is None:
+            return
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await self.broadcast(self.context_event())
+
+
+class AskUnavailable(Exception):
+    code = "ask_unavailable"
 
 
 def serve_console(root: Path, request: Request) -> Response | None:

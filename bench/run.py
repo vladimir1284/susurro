@@ -33,7 +33,7 @@ What it measures, and why each one matters:
 Both runtimes worth testing speak the OpenAI API, so there is one client rather
 than two code paths:
 
-    llama.cpp   llama-server -m model.gguf -c 8192 --port 8080
+    llama.cpp   llama-server -m model.gguf -c 16384 --port 8080
     MLX         mlx_lm.server --model <repo> --port 8080
 
 Run each in turn and pass ``--label`` so the result files can be compared.

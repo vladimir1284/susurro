@@ -1,7 +1,7 @@
 // Console wiring: socket in, DOM out. All of the interesting behaviour lives
 // in state.js, which has no DOM and is tested on its own.
 
-import { apply, initial, isLive, medianLatency, speaker } from "./state.js";
+import { apply, initial, isLive, medianLatency, pendingAsk, speaker } from "./state.js";
 
 const params = new URLSearchParams(location.search);
 const TOKEN = params.get("token") ?? "";
@@ -37,6 +37,12 @@ const el = {
   latencyPill: document.getElementById("latency-pill"),
   linkPill: document.getElementById("link-pill"),
   modelPill: document.getElementById("model-pill"),
+  contextPill: document.getElementById("context-pill"),
+  askThread: document.getElementById("ask-thread"),
+  askForm: document.getElementById("ask-form"),
+  askInput: document.getElementById("ask-input"),
+  askButton: document.getElementById("ask-button"),
+  askCancel: document.getElementById("ask-cancel"),
   history: document.getElementById("history"),
   historyPanel: document.getElementById("history-panel"),
   historyList: document.getElementById("history-list"),
@@ -115,7 +121,9 @@ function render() {
   renderEditor();
   renderHistory();
   renderTranscript();
+  renderAsks();
   renderHint();
+  renderContext();
 
   el.linkPill.hidden = state.connected;
   renderModels();
@@ -129,6 +137,10 @@ function render() {
   el.start.disabled = !state.connected || isLive(state) || !selectedProfile();
   el.stop.disabled = !state.connected || !isLive(state);
   el.hint.disabled = !state.connected || !isLive(state);
+  const canAsk = state.connected && isLive(state);
+  el.askInput.disabled = !canAsk;
+  el.askButton.disabled = !canAsk;
+  el.askCancel.hidden = !canAsk || !pendingAsk(state);
 
   el.errors.replaceChildren(
     ...state.errors.map((error) => {
@@ -373,6 +385,57 @@ function utterance(lane, text, partial) {
   return row;
 }
 
+function renderAsks() {
+  const pinned =
+    el.askThread.scrollHeight - el.askThread.scrollTop - el.askThread.clientHeight < 40;
+  el.askThread.replaceChildren(...state.asks.map(askRow));
+  if (pinned) el.askThread.scrollTop = el.askThread.scrollHeight;
+}
+
+function askRow(ask) {
+  const row = document.createElement("div");
+  row.className = "ask";
+  row.dataset.state = ask.failed ? "error" : ask.done ? "done" : "writing";
+
+  const question = document.createElement("div");
+  question.className = "q";
+  question.textContent = ask.question;
+
+  const answer = document.createElement("pre");
+  answer.className = "a";
+  answer.textContent = ask.text;
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const parts = [];
+  if (!ask.done) parts.push("writing…");
+  else if (ask.failed) parts.push("failed");
+  else if (ask.cancelled) parts.push("cancelled");
+  if (ask.ttft_ms != null) parts.push(`${ask.ttft_ms} ms to first token`);
+  meta.textContent = parts.join(" · ");
+
+  row.append(question, answer, meta);
+  return row;
+}
+
+function renderContext() {
+  // How much of the call a question sees as notes rather than words. Hidden
+  // until something has been summarized: before that, a question sees all of
+  // it word for word and there is nothing to say.
+  const context = state.context;
+  const show = isLive(state) && context && (context.notes > 0 || context.compacting || context.omitted);
+  el.contextPill.hidden = !show;
+  if (!show) return;
+  const parts = [`memory: ${context.notes} note${context.notes === 1 ? "" : "s"}`];
+  if (context.compacting) parts.push("summarizing…");
+  if (context.omitted) parts.push("missing part");
+  el.contextPill.textContent = parts.join(" · ");
+  el.contextPill.dataset.omitted = String(context.omitted);
+  el.contextPill.title = context.omitted
+    ? "Summarizing has fallen behind: questions are not seeing the oldest unsummarized lines."
+    : "The oldest part of the call is summarized into notes; questions see notes plus the recent transcript word for word.";
+}
+
 function renderHint() {
   el.hintBody.textContent = state.hint?.text ?? "";
   if (!state.hint) {
@@ -467,6 +530,25 @@ el.editorSave.addEventListener("click", () => {
   });
 });
 el.hint.addEventListener("click", () => send({ type: "hint.request", mode: hintMode() }));
+
+el.askForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const question = el.askInput.value.trim();
+  if (!question || !isLive(state)) return;
+  send({ type: "ask.request", question });
+  el.askInput.value = "";
+});
+
+el.askCancel.addEventListener("click", () => {
+  const ask = pendingAsk(state);
+  if (ask) send({ type: "ask.cancel", ask_id: ask.id });
+});
+
+// Escape leaves the question box, so Space is the hint key again. Without it
+// the only way back is a tap somewhere else, mid-call.
+el.askInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") el.askInput.blur();
+});
 
 function hintMode() {
   return MODE || selectedProfile()?.mode || "conversational";

@@ -61,7 +61,7 @@ exposing it, since `whisper-server` has no authentication.
 Then start a language model server. Either of these speaks the API Susurro expects:
 
 ```bash
-llama-server -m <model>.gguf -c 8192 --port 8080 --reasoning off     # llama.cpp
+llama-server -m <model>.gguf -c 16384 --port 8080 --reasoning off     # llama.cpp
 mlx_lm.server --model <repo> --port 8080             # MLX, Apple Silicon
 ```
 

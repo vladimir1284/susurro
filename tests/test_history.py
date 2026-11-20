@@ -14,10 +14,13 @@ from pathlib import Path
 import pytest
 
 from core.session.history import (
+    SCHEMA_VERSION,
+    ContextNote,
     Hint,
     HistoryError,
     HistoryStore,
     Line,
+    Question,
     Recording,
     now,
     render_markdown,
@@ -132,8 +135,21 @@ class TestStorage:
     def test_the_file_is_readable_json(self, store: HistoryStore, tmp_path: Path) -> None:
         store.save(recording())
         written = json.loads((tmp_path / "2026-11-13T10-00-00Z.json").read_text())
-        assert written["schema"] == 1
+        assert written["schema"] == SCHEMA_VERSION == 2
         assert written["profile_id"] == "en-technical-backend"
+
+    def test_a_version_1_file_still_loads(
+        self, store: HistoryStore, tmp_path: Path
+    ) -> None:
+        # Recordings made before questions existed have neither questions nor
+        # notes. They must still open, export and list.
+        raw = recording().to_dict()
+        raw["schema"] = 1
+        del raw["questions"], raw["notes"]
+        (tmp_path / "old.json").write_text(json.dumps({**raw, "session_id": "old"}))
+        loaded = store.load("old")
+        assert loaded.questions == [] and loaded.notes == []
+        assert store.list_sessions()[0]["questions"] == 0
 
     def test_a_corrupt_recording_is_refused_with_its_source(
         self, store: HistoryStore, tmp_path: Path
@@ -206,3 +222,47 @@ class TestMarkdown:
         subject = recording(ended_at=None)
         subject.lines.append(Line(lane="far", text="x", t=0.0, dur=1, seq=1))
         assert "not recorded" in render_markdown(subject)
+
+
+class TestQuestionsInTheExport:
+    def subject(self) -> Recording:
+        subject = recording()
+        subject.lines += [
+            Line(lane="far", text="Phase one is 40k.", t=1.0, dur=1.0, seq=1),
+            Line(lane="mic", text="Understood.", t=5.0, dur=1.0, seq=2),
+        ]
+        subject.questions.append(
+            Question(ask_id="q-1", question="How much was phase one?",
+                     answer="40k.\n", reason="complete", at=1.0)
+        )
+        return subject
+
+    def test_a_question_sits_after_the_line_it_followed(self) -> None:
+        text = render_markdown(self.subject())
+        assert text.index("Phase one is 40k.") < text.index("How much was phase one?")
+        assert text.index("How much was phase one?") < text.index("Understood.")
+        assert "> 40k." in text
+
+    def test_a_cancelled_answer_says_so(self) -> None:
+        subject = self.subject()
+        subject.questions[0] = Question(
+            ask_id="q-1", question="How much?", answer="", reason="cancelled", at=1.0
+        )
+        text = render_markdown(subject)
+        assert "Answer (cancelled)" in text and "_(none)_" in text
+
+    def test_notes_are_listed_with_the_lines_they_cover(self) -> None:
+        subject = self.subject()
+        subject.notes.append(ContextNote(text="- budget 40k", first=0, end=2))
+        text = render_markdown(subject)
+        assert "## Assistant notes" in text
+        assert "Lines 1 to 2" in text and "- budget 40k" in text
+
+    def test_questions_and_notes_survive_a_round_trip(self, tmp_path: Path) -> None:
+        store = HistoryStore(tmp_path, enabled=True)
+        subject = self.subject()
+        subject.notes.append(ContextNote(text="- budget 40k", first=0, end=2))
+        store.save(subject)
+        loaded = store.load(subject.session_id)
+        assert loaded.questions == subject.questions
+        assert loaded.notes == subject.notes

@@ -16,7 +16,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
-from core.llm.base import HintContext
+from core.llm.base import AskContext, HintContext, SummaryRequest
 from core.protocol import Language
 
 DEFAULT_HINTS: dict[str, tuple[str, ...]] = {
@@ -56,7 +56,15 @@ class CannedHintGenerator:
     prefill_count: int = field(default=0, init=False)
     prefilled: str | None = field(default=None, init=False)
     prefilled_language: str | None = field(default=None, init=False)
+    #: Answers to typed questions, streamed like a hint.
+    answer_chunks: tuple[str, ...] = ("They proposed ", "40k for phase one.\n")
+    #: Stall forever on a summary, or raise on one: compaction must survive a
+    #: model that never finishes and one that fails.
+    summary_hang: bool = False
+    summary_fail: bool = False
     contexts: list[HintContext] = field(default_factory=list, init=False)
+    questions: list[AskContext] = field(default_factory=list, init=False)
+    summaries: list[SummaryRequest] = field(default_factory=list, init=False)
 
     async def prefill(self, preamble: str, language: Language) -> None:
         self.prefill_count += 1
@@ -75,3 +83,28 @@ class CannedHintGenerator:
             if self.chunk_delay_s:
                 await asyncio.sleep(self.chunk_delay_s)
             yield chunk
+
+    async def answer(self, context: AskContext) -> AsyncIterator[str]:
+        self.questions.append(context)
+        if self.hang:
+            await asyncio.sleep(3600)
+        for index, chunk in enumerate(self.answer_chunks, start=1):
+            if self.fail_after_chunks is not None and index > self.fail_after_chunks:
+                raise ConnectionError("the model server went away")
+            if self.chunk_delay_s:
+                await asyncio.sleep(self.chunk_delay_s)
+            yield chunk
+
+    async def summarize(self, request: SummaryRequest) -> AsyncIterator[str]:
+        """A note that says what it covers, so tests can tell notes apart."""
+        self.summaries.append(request)
+        if self.summary_hang:
+            await asyncio.sleep(3600)
+        if self.summary_fail:
+            raise ConnectionError("the model server went away")
+        if self.chunk_delay_s:
+            await asyncio.sleep(self.chunk_delay_s)
+        if request.kind == "merge":
+            yield f"- merged {len(request.notes)} notes\n"
+        else:
+            yield f"- note on {len(request.lines)} lines from {request.lines[0][:20]!r}\n"

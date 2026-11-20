@@ -6,9 +6,18 @@ from pathlib import Path
 
 import pytest
 
+from core.llm.base import Assistant
 from core.llm.fake import CannedHintGenerator
 from core.llm.openai_compat import OpenAICompatGenerator
-from core.main import build_generator, build_parser, build_recognizer, main, resolve
+from core.main import (
+    build_generator,
+    build_memory,
+    build_parser,
+    build_recognizer,
+    main,
+    resolve,
+)
+from core.session.memory import ConversationMemory
 from core.stt.fake import ScriptedRecognizer
 from core.stt.whisper import WhisperRecognizer
 
@@ -60,6 +69,24 @@ class TestConfiguration:
         config = load_config(EXAMPLE)
         assert isinstance(build_recognizer(config["stt"]), WhisperRecognizer)
         assert isinstance(build_generator(config["llm"]), OpenAICompatGenerator)
+
+    def test_the_example_memory_settings_are_the_defaults(self) -> None:
+        # The example documents the defaults; if they drift apart, one of them
+        # is lying to whoever tunes it.
+        from core.server import load_config
+
+        assert build_memory(load_config(EXAMPLE)["llm"]) == ConversationMemory()
+
+    def test_memory_sizes_are_configurable(self) -> None:
+        memory = build_memory({"memory_compact_chars": 100, "memory_block_chars": 50})
+        assert (memory.compact_chars, memory.block_chars) == (100, 50)
+
+    @pytest.mark.parametrize("config", [{}, {"backend": "openai"}])
+    def test_both_backends_can_answer_questions(self, config: dict) -> None:
+        # The core uses the hint generator for questions when it can; a
+        # shipped backend that could not would leave the console's question
+        # box answering "unavailable".
+        assert isinstance(build_generator(config), Assistant)
 
     def test_command_line_overrides_the_file(self) -> None:
         args = build_parser().parse_args(["--port", "9999"])

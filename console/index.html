@@ -17,6 +17,7 @@
   <span class="pill" id="latency-pill" hidden></span>
   <span class="pill" id="link-pill" hidden>reconnecting…</span>
   <span class="pill" id="model-pill" hidden></span>
+  <span class="pill" id="context-pill" hidden></span>
   <span class="spacer"></span>
   <label class="visually-hidden" for="profile">Profile</label>
   <select id="profile" aria-label="Profile"></select>
@@ -77,6 +78,17 @@
 </section>
 
 <main id="transcript" aria-live="polite" aria-label="Transcript"></main>
+
+<section id="ask-panel" aria-label="Questions about the call">
+  <div id="ask-thread" aria-live="polite"></div>
+  <form id="ask-form" class="row" autocomplete="off">
+    <label class="visually-hidden" for="ask-input">Question</label>
+    <input id="ask-input" type="text" maxlength="2000"
+           placeholder="Ask about the call…" disabled>
+    <button id="ask-button" type="submit" disabled>Ask</button>
+    <button id="ask-cancel" type="button" hidden>Cancel</button>
+  </form>
+</section>
 
 <section id="hint-panel" aria-live="assertive" aria-label="Current hint">
   <pre id="hint-body"></pre>

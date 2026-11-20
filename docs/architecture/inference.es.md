@@ -140,3 +140,75 @@ descarta.
 
 El coste es cómputo desperdiciado en generaciones descartadas. En una máquina dedicada eso
 es capacidad que nadie más estaba usando, lo que lo deja casi gratis.
+
+## Preguntas y llamadas largas
+
+Además de las sugerencias, la consola acepta preguntas escritas sobre la llamada: «¿qué
+presupuesto dijeron?», cuarenta minutos después de que se dijera. Una sugerencia puede
+permitirse olvidar —su ventana (arriba) descarta las líneas más antiguas cuando la
+transcripción la desborda—, pero una pregunta no, porque el principio de la reunión es
+justo de lo que se le va a preguntar.
+
+Una hora de habla son decenas de miles de caracteres, más de lo que cabe en el contexto de
+16k (`--ctx-size 16384`) junto al preámbulo. Así que el asistente guarda la llamada en dos partes
+(`core/session/memory.py`):
+
+- **Notas**: resúmenes cortos de bloques cerrados de la conversación, de más antiguo a más
+  reciente.
+- **Literal**: cada línea posterior al último bloque resumido, palabra por palabra.
+
+Cuando la parte literal pasa de `[llm] memory_compact_chars` (8000), sus
+`memory_block_chars` más antiguos (4000, líneas enteras, nunca la más reciente) se resumen
+en una nota. Cuando las notas pasan de `memory_notes_chars` (20000, unos 4800 tokens medidos con el
+tokenizador del modelo de sugerencias), dos notas vecinas se funden en una: la pareja más
+antigua del mismo nivel, como los acarreos de un contador binario, así que cada línea pasa
+por unas log2(n) fusiones en vez de pasar la nota más antigua por todas. Una pregunta recibe el preámbulo, las notas, la parte literal, las tres
+últimas preguntas con sus respuestas y luego la pregunta.
+
+El diseño sigue la regla de solo añadir en lugar de la alternativa obvia de un único resumen
+que se reescribe cada vez:
+
+- Una nota se **añade** y no se edita nunca. Entre dos compactaciones, preguntas
+  consecutivas comparten el prompt hasta la última línea dicha, y una compactación cuesta un
+  fallo de caché desde donde empezaba el bloque resumido: el mismo trato que el salto de la
+  ventana de sugerencias. Reescribir un único resumen movería todos los tokens posteriores
+  en cada compactación. Fundir notas sí reescribe el prefijo; con los valores por defecto la
+  primera fusión llega tras una hora y media de habla, más o menos (estimación, a partir de
+  notas medidas de 600 a 1400 caracteres).
+- El presupuesto de notas se queda por debajo de lo que admitiría 16k por el prefill. Con la
+  caché fría una pregunta procesa todo, y el Mac de referencia va a unos 600 tokens por
+  segundo: con notas de 20000 el peor caso normal son ~7500 tokens, unos 12,5 s, dentro del
+  plazo de 15 s para el primer token. Con 30000 serían ~17 s. Con la caché caliente
+  (`--cache-ram` de llama-server, activo por defecto) el primer token llegó en unos 0,9 s.
+  Con un contexto de 8k, pon `memory_notes_chars = 12000`.
+- Un resumen recibe su bloque y nada más. Darle la nota anterior «para dar continuidad»
+  hizo que el modelo de 2B copiara esa nota en lugar de resumir, y perdiera los datos de un
+  bloque entero.
+- Los resúmenes se escriben **en segundo plano, nunca al hacer una pregunta**, así que una
+  pregunta no espera por ninguno. Solo corren cuando no hay ni sugerencia ni pregunta en
+  curso, y cualquier cosa que necesite el modelo los cancela; el bloque se vuelve a cortar
+  en el siguiente momento libre. El servidor de referencia corre una sola ranura
+  (`--parallel 1`), así que un resumen corriendo junto a una sugerencia la haría esperar.
+- Toda petición —prefill, sugerencia, pregunta, resumen— empieza con el mismo mensaje de
+  sistema, así que la que corrió la última deja el preámbulo en la caché para la siguiente.
+- Un resumen que falla se reintenta cada 30 segundos, y a la consola se le avisa una vez
+  (`compact_failed`). Mientras tanto las preguntas ven la parte literal hasta
+  `memory_literal_cap_chars` (16000), descartando sus líneas más antiguas y diciéndolo en el
+  prompt y en la consola. Una pregunta siempre funciona, aunque sea con menos de la llamada.
+- Las notas se escriben en la grabación de la sesión, para poder comprobar después una
+  respuesta contra lo que recibió el modelo.
+
+Esto no es recuperación: no se calcula ningún embedding ni se busca nada, y las notas van
+siempre enteras en el prompt.
+
+!!! warning "Medido solo sobre texto sintético"
+    `bench/results/2026-11-19-ask-eval.md`: en una reunión sintética de 27 minutos en
+    español, con gemma-4-E2B en el Mac de referencia, las preguntas con notas encontraron 15
+    de 16 datos (dos veces) frente a 9 con la ventana de sugerencias, sin respuestas
+    inventadas, y un resumen tardó de 3 a 7 s. **Fundir notas pierde datos**: con una
+    presión de compactación que equivale a una llamada de bastante más de una hora, las
+    notas que tuvieron que fundirse no lo hicieron mejor que la ventana (10 a 12 de 16); con
+    el espacio que da un contexto de 16k conservaron 15 y 16 de 16 (con 0 y 1 fusiones). Así
+    que el caso soportado son llamadas de hasta hora y media, más o menos; pasado eso, los
+    detalles más antiguos se difuminan. Las notas además confunden quién dijo qué entre las dos personas del carril
+    `them`. Sin medir: habla real, una hora real, otros modelos.

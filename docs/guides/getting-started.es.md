@@ -63,7 +63,7 @@ Después arranca un servidor de modelo de lenguaje. Cualquiera de estos habla la
 Susurro espera:
 
 ```bash
-llama-server -m <modelo>.gguf -c 8192 --port 8080 --reasoning off    # llama.cpp
+llama-server -m <modelo>.gguf -c 16384 --port 8080 --reasoning off    # llama.cpp
 mlx_lm.server --model <repo> --port 8080             # MLX, Apple Silicon
 ```
 

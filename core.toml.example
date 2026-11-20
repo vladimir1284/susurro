@@ -69,3 +69,16 @@ temperature = 0.3
 # moves the window forward in one jump instead of outgrowing the model's context.
 # Conservative and untuned: M0 should set it. 0 sends the whole transcript.
 transcript_budget_chars = 12000
+# Questions typed into the console remember a long call as notes on its oldest
+# part plus the rest word for word. When the word-for-word part passes
+# memory_compact_chars, its oldest memory_block_chars are summarized into a note
+# while the model is idle; notes past memory_notes_chars are merged. Questions
+# never carry more than memory_literal_cap_chars of transcript, which only
+# matters while summarizing is failing. Sized for a 16k-token context
+# (llama-server -c 16384) with the gemma-4-E2B tokenizer (bench/ask_eval.py); a
+# long profile leaves less room. With an 8k context use memory_notes_chars = 12000.
+# 0 turns the corresponding step off.
+memory_compact_chars = 8000
+memory_block_chars = 4000
+memory_notes_chars = 20000
+memory_literal_cap_chars = 16000

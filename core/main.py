@@ -18,7 +18,9 @@ from typing import Any
 from core.bleed import BleedGate
 from core.llm.base import HintGenerator
 from core.server import CONSOLE_ROOT, DEFAULT_PORT, Core, load_config, run
+from core.session import memory
 from core.session.history import HistoryStore
+from core.session.memory import ConversationMemory
 from core.session.profiles import ProfileStore
 from core.stt.base import Recognizer
 from core.vad import Detector, build_detector
@@ -76,6 +78,18 @@ def build_generator(config: dict[str, Any]) -> HintGenerator:
             temperature=config.get("temperature", 0.3),
         )
     raise SystemExit(f"unknown llm backend {kind!r}: expected 'fake' or 'openai'")
+
+
+def build_memory(config: dict[str, Any]) -> ConversationMemory:
+    """What questions remember of a long call. Every size is an estimate."""
+    return ConversationMemory(
+        compact_chars=int(config.get("memory_compact_chars", memory.COMPACT_CHARS)),
+        block_chars=int(config.get("memory_block_chars", memory.BLOCK_CHARS)),
+        notes_chars=int(config.get("memory_notes_chars", memory.NOTES_CHARS)),
+        literal_cap_chars=int(
+            config.get("memory_literal_cap_chars", memory.LITERAL_CAP_CHARS)
+        ),
+    )
 
 
 def build_detectors(config: dict[str, Any]) -> dict[str, Detector] | None:
@@ -170,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         detectors=build_detectors(config.get("vad", {})),
         bleed=build_bleed(config.get("vad", {})),
         history=build_history(config.get("session", {})),
+        memory=build_memory(config.get("llm", {})),
         transcript_budget_chars=int(
             config.get("llm", {}).get("transcript_budget_chars", 12000)
         ),

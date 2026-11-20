@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from core.llm.base import HintContext
+from core.llm.base import AskContext, HintContext, SummaryRequest
 from core.protocol import Language
 
 log = logging.getLogger("susurro.llm")
@@ -127,6 +127,121 @@ LAST_THING: dict[str, str] = {
 }
 
 
+#: A typed question gets longer than a hint: it is read on purpose, not in a
+#: glance. Still bounded, because at the decode rates of a small machine 300
+#: tokens is already many seconds.
+ANSWER_MAX_TOKENS = 300
+#: A note covers ~4000 characters of speech. Measured notes were 700-1100
+#: characters (~170-260 tokens); at 250 two of five were cut mid-sentence and
+#: every merge was, and a cut note loses whatever it was about to say. The
+#: instruction's line limit is what keeps notes short, not this.
+SUMMARY_MAX_TOKENS = 320
+SUMMARY_TEMPERATURE = 0.1
+
+#: The headings and instructions of a question and of a summary. Like the
+#: hint instructions, they go after the transcript so that the system message
+#: -- the prefilled part -- is shared with hints.
+ASK_TEXT: dict[str, dict[str, str]] = {
+    "en": {
+        "notes": "Notes on the earlier part of the conversation:",
+        "omitted": "[Part of the conversation between the notes and the transcript is missing.]",
+        "transcript": "Transcript since then:",
+        "exchanges": "Earlier questions and answers:",
+        "instruction": (
+            "Answer the question below about this conversation, for the person "
+            "labelled 'me'. Use only what the notes and the transcript say; if "
+            "they do not say it, answer that it was not mentioned. Quote figures, "
+            "names and dates exactly. A few short lines, no preamble."
+        ),
+        "question": "Question:",
+    },
+    "es": {
+        "notes": "Notas de la parte anterior de la conversación:",
+        "omitted": "[Falta una parte de la conversación entre las notas y la transcripción.]",
+        "transcript": "Transcripción desde entonces:",
+        "exchanges": "Preguntas y respuestas anteriores:",
+        "instruction": (
+            "Responde a la pregunta de abajo sobre esta conversación, para la "
+            "persona marcada como 'me'. Usa solo lo que dicen las notas y la "
+            "transcripción; si no lo dicen, responde que no se mencionó. Cita "
+            "cifras, nombres y fechas exactamente. Pocas líneas cortas, sin "
+            "preámbulo."
+        ),
+        "question": "Pregunta:",
+    },
+}
+
+SUMMARY_TEXT: dict[str, dict[str, str]] = {
+    "en": {
+        "excerpt": "Transcript excerpt:",
+        "block": (
+            "Write notes on the transcript excerpt above, for answering "
+            "questions about it later. Keep facts, figures, names, dates, "
+            "decisions, commitments and open questions, and who said each "
+            "('them' or 'me'). Add nothing that was not said. At most 8 lines "
+            "starting with '- '."
+        ),
+        "notes": "Notes:",
+        "merge": (
+            "Merge the notes above into one set of notes. Keep every figure, "
+            "name, date, decision, commitment and open question, and who said "
+            "it; drop only repetition. At most 8 lines starting with '- '."
+        ),
+    },
+    "es": {
+        "excerpt": "Fragmento de la transcripción:",
+        "block": (
+            "Escribe notas sobre el fragmento de arriba, para responder después "
+            "preguntas sobre él. Conserva hechos, cifras, nombres, fechas, "
+            "decisiones, compromisos y preguntas abiertas, y quién dijo cada "
+            "cosa ('them' o 'me'). No añadas nada que no se dijera. Como máximo "
+            "8 líneas que empiecen por '- '."
+        ),
+        "notes": "Notas:",
+        "merge": (
+            "Funde las notas de arriba en un solo conjunto. Conserva toda cifra, "
+            "nombre, fecha, decisión, compromiso y pregunta abierta, y quién lo "
+            "dijo; quita solo lo repetido. Como máximo 8 líneas que empiecen "
+            "por '- '."
+        ),
+    },
+}
+
+
+def ask_body(context: AskContext) -> str:
+    """The user message of a question. Order: notes, transcript, exchanges, ask.
+
+    Notes only ever grow at their end and the transcript only at its end, so
+    between two compactions consecutive questions share everything up to the
+    last line spoken.
+    """
+    text = ASK_TEXT.get(context.language, ASK_TEXT["en"])
+    parts: list[str] = []
+    if context.notes:
+        parts.append(text["notes"] + "\n" + "\n".join(context.notes))
+    if context.omitted:
+        parts.append(text["omitted"])
+    transcript = "\n".join(context.transcript) if context.transcript else "(no speech yet)"
+    parts.append(text["transcript"] + "\n" + transcript)
+    if context.exchanges:
+        lines = []
+        for question, answer in context.exchanges:
+            lines.append(f"Q: {question}\nA: {answer.strip()}")
+        parts.append(text["exchanges"] + "\n" + "\n".join(lines))
+    parts.append(text["instruction"] + "\n" + text["question"] + " " + context.question)
+    return "\n\n".join(parts)
+
+
+def summary_body(request: SummaryRequest) -> str:
+    text = SUMMARY_TEXT.get(request.language, SUMMARY_TEXT["en"])
+    if request.kind == "merge":
+        return text["notes"] + "\n" + "\n\n".join(request.notes) + "\n\n" + text["merge"]
+    parts = []
+    parts.append(text["excerpt"] + "\n" + "\n".join(request.lines))
+    parts.append(text["block"])
+    return "\n\n".join(parts)
+
+
 def system_prompt(language: str, mode: str) -> str:
     """The mode's instruction, which goes after the transcript."""
     return SYSTEM_PROMPTS.get(
@@ -164,10 +279,18 @@ class OpenAICompatGenerator:
             headers = {"Content-Type": "application/json"}
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
+            # A new connection per request. With connections reused,
+            # llama-server (through an ssh tunnel to the reference Mac) now and
+            # then answered a request with a closed socket: 2 failures in 260
+            # sequential requests, "Server disconnected without sending a
+            # response", against 0 in 300 without reuse (2026-11-19). Each
+            # such failure is a lost hint. The connection costs nothing that
+            # showed up next to the model's own time.
             self._client = httpx.AsyncClient(
                 base_url=self.base_url.rstrip("/"),
                 headers=headers,
                 timeout=self.timeout_s,
+                limits=httpx.Limits(max_keepalive_connections=0),
             )
         return self._client
 
@@ -214,10 +337,42 @@ class OpenAICompatGenerator:
             "messages": self.messages(context, self.preamble),
             "max_tokens": MAX_TOKENS.get(context.mode, 80),
             "temperature": self.temperature,
-            "stream": True,
         }
+        async for chunk in self._stream(payload):
+            yield chunk
+
+    async def answer(self, context: AskContext) -> AsyncIterator[str]:
+        payload = {
+            "model": self.model,
+            "messages": [
+                system_message(context.language, self.preamble),
+                {"role": "user", "content": ask_body(context)},
+            ],
+            "max_tokens": ANSWER_MAX_TOKENS,
+            "temperature": self.temperature,
+        }
+        async for chunk in self._stream(payload):
+            yield chunk
+
+    async def summarize(self, request: SummaryRequest) -> AsyncIterator[str]:
+        # The same system message as a hint, preamble included: it is already
+        # in the server's cache, and it tells the summarizer who the people
+        # and the terms are.
+        payload = {
+            "model": self.model,
+            "messages": [
+                system_message(request.language, self.preamble),
+                {"role": "user", "content": summary_body(request)},
+            ],
+            "max_tokens": SUMMARY_MAX_TOKENS,
+            "temperature": SUMMARY_TEMPERATURE,
+        }
+        async for chunk in self._stream(payload):
+            yield chunk
+
+    async def _stream(self, payload: dict) -> AsyncIterator[str]:
         async with self.client().stream(
-            "POST", "/v1/chat/completions", json=payload
+            "POST", "/v1/chat/completions", json={**payload, "stream": True}
         ) as response:
             response.raise_for_status()
             async for line in response.aiter_lines():

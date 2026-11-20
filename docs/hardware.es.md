@@ -72,7 +72,7 @@ arnés y no dos rutas de código. Arranca uno, mide, arranca el otro y vuelve a 
 
 ```bash
 # llama.cpp
-llama-server -m model.gguf -c 8192 --port 8080 --reasoning off
+llama-server -m model.gguf -c 16384 --port 8080 --reasoning off
 
 # o MLX
 mlx_lm.server --model <repo> --port 8080

@@ -47,6 +47,8 @@ class SessionState:
     lanes: dict[Lane, str] = field(default_factory=lambda: {"mic": "down", "far": "down"})
     _hint_counter: int = 0
     active_hint: str | None = None
+    _ask_counter: int = 0
+    active_ask: str | None = None
 
     # -- lifecycle ---------------------------------------------------------- #
 
@@ -73,6 +75,7 @@ class SessionState:
             raise TransitionError("session is not live")
         self.phase = SessionPhase.CONFIGURED
         self.active_hint = None
+        self.active_ask = None
 
     # -- lanes -------------------------------------------------------------- #
 
@@ -108,4 +111,26 @@ class SessionState:
         if self.active_hint != hint_id:
             return False
         self.active_hint = None
+        return True
+
+    # -- questions ------------------------------------------------------------ #
+
+    def begin_ask(self) -> str:
+        """Allocate a question id, superseding any answer still being written.
+
+        One answer at a time, like hints: the machine has one model and one
+        cache slot, and a second question typed while the first is answered
+        is the one the person now wants.
+        """
+        if self.phase is not SessionPhase.LIVE:
+            raise TransitionError("questions require a live session")
+        self._ask_counter += 1
+        self.active_ask = f"q-{self._ask_counter}"
+        return self.active_ask
+
+    def end_ask(self, ask_id: str) -> bool:
+        """Close a question. False if it had already been superseded or cancelled."""
+        if self.active_ask != ask_id:
+            return False
+        self.active_ask = None
         return True

@@ -6,7 +6,10 @@ recording has to be switched on in configuration, it lands in one directory
 that is easy to find and delete, and the console says when it is happening.
 
 A recorded session is one JSON file: the profile it used, when it ran, the
-committed transcript, and the hints with the metrics they came with. JSON
+committed transcript, the hints with the metrics they came with, the questions
+typed into the console with their answers, and the notes the assistant
+summarized the conversation into. The notes are kept so that an answer can be
+checked afterwards against what the model was actually given. JSON
 because it is the lossless form; Markdown is rendered from it on demand, since
 a format you can regenerate is not worth storing twice.
 """
@@ -22,7 +25,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+#: 2 added ``questions`` and ``notes``. A version 1 file still loads, with
+#: neither.
+SCHEMA_VERSION = 2
 
 
 class HistoryError(Exception):
@@ -52,6 +57,28 @@ class Hint:
     ttft_ms: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Question:
+    ask_id: str
+    question: str
+    answer: str
+    reason: str
+    #: Transcript time the question was asked at.
+    at: float = 0.0
+    tokens: int | None = None
+    ttft_ms: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ContextNote:
+    """A summary the assistant wrote, and the transcript lines it covers."""
+
+    text: str
+    first: int
+    end: int
+    level: int = 1
+
+
 @dataclass
 class Recording:
     """One session, accumulating in memory until it is stopped."""
@@ -63,6 +90,10 @@ class Recording:
     started_at: str
     lines: list[Line] = field(default_factory=list)
     hints: list[Hint] = field(default_factory=list)
+    questions: list[Question] = field(default_factory=list)
+    #: The notes as they stood when the recording was last written. Replaced
+    #: rather than appended to, because a merge replaces notes too.
+    notes: list[ContextNote] = field(default_factory=list)
     ended_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -76,6 +107,8 @@ class Recording:
             "ended_at": self.ended_at,
             "lines": [asdict(line) for line in self.lines],
             "hints": [asdict(hint) for hint in self.hints],
+            "questions": [asdict(question) for question in self.questions],
+            "notes": [asdict(note) for note in self.notes],
         }
 
     @classmethod
@@ -92,6 +125,8 @@ class Recording:
                 ended_at=raw.get("ended_at"),
                 lines=[Line(**line) for line in raw.get("lines", [])],
                 hints=[Hint(**hint) for hint in raw.get("hints", [])],
+                questions=[Question(**q) for q in raw.get("questions", [])],
+                notes=[ContextNote(**note) for note in raw.get("notes", [])],
             )
         except (KeyError, TypeError) as exc:
             raise HistoryError(f"{source}: not a readable recording: {exc}") from exc
@@ -117,7 +152,7 @@ def render_markdown(recording: Recording) -> str:
         "## Transcript",
         "",
     ]
-    if not recording.lines and not recording.hints:
+    if not recording.lines and not recording.hints and not recording.questions:
         out.append("_Nothing was said._")
         return "\n".join(out) + "\n"
 
@@ -130,11 +165,24 @@ def render_markdown(recording: Recording) -> str:
     events += [
         (hint.at, 1, index, hint) for index, hint in enumerate(recording.hints)
     ]
+    events += [
+        (question.at, 2, index, question)
+        for index, question in enumerate(recording.questions)
+    ]
 
     for *_, event in sorted(events, key=lambda item: item[:3]):
         if isinstance(event, Line):
             who = "**Them:**" if event.lane == "far" else "**You:**"
             out.append(f"{who} {event.text}")
+            out.append("")
+        elif isinstance(event, Question):
+            out.append(f"> **Question:** {event.question}")
+            out.append(">")
+            label = "Answer" if event.reason == "complete" else f"Answer ({event.reason})"
+            answer = event.answer.strip().splitlines() or ["_(none)_"]
+            out.append(f"> _{label}:_")
+            for chunk in answer:
+                out.append(f"> {chunk}")
             out.append("")
         else:
             detail = f"{event.trigger}, {event.mode}"
@@ -143,6 +191,16 @@ def render_markdown(recording: Recording) -> str:
             out.append(f"> _Hint ({detail}):_")
             for chunk in event.text.strip().splitlines():
                 out.append(f"> {chunk}")
+            out.append("")
+    if recording.notes:
+        # What the assistant was working from when it answered. At the end
+        # rather than interleaved: a note is written minutes after the lines
+        # it covers, and it is read to audit an answer, not the conversation.
+        out += ["## Assistant notes", ""]
+        for note in recording.notes:
+            out.append(f"_Lines {note.first + 1} to {note.end}:_")
+            out.append("")
+            out.append(note.text.strip())
             out.append("")
     return "\n".join(out).rstrip() + "\n"
 
@@ -208,6 +266,7 @@ class HistoryStore:
                     "ended_at": recording.ended_at,
                     "lines": len(recording.lines),
                     "hints": len(recording.hints),
+                    "questions": len(recording.questions),
                 }
             )
         return sorted(summaries, key=lambda item: item["started_at"], reverse=True)

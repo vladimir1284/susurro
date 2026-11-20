@@ -10,6 +10,7 @@
   --them: #7fd1c4;
   --you: #8aa6ff;
   --hint: #ffd37f;
+  --ask: #c8b6ff;
   --error: #ff8a8a;
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -267,6 +268,50 @@ select:disabled { opacity: 0.4; }
 }
 
 #hint-meta { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+/* Questions sit between the transcript and the hint: read on purpose, so
+   smaller than a hint, but in their own colour so an answer is never mistaken
+   for a suggestion of what to say. */
+#ask-panel {
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  padding: 8px 14px;
+}
+
+#ask-thread {
+  max-height: 28dvh;
+  overflow-y: auto;
+}
+
+#ask-thread:empty { display: none; }
+
+.ask { margin: 6px 0 10px; }
+.ask .q { color: var(--muted); font-size: 14px; }
+.ask .q::before { content: "Q · "; }
+.ask .a {
+  color: var(--ask);
+  white-space: pre-wrap;
+  margin: 2px 0 0;
+  font: inherit;
+}
+.ask .meta { font-size: 12px; color: var(--muted); }
+.ask[data-state="error"] .a { color: var(--error); }
+
+#ask-form { display: flex; gap: 8px; margin-top: 4px; }
+#ask-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  font: inherit;
+  font-size: 16px; /* 16px or more: iOS zooms the page into a smaller input */
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.pill[data-omitted="true"] { color: var(--error); border-color: currentColor; }
 
 #errors { padding: 0 14px 10px; color: var(--error); font-size: 13px; }
 #errors div { margin-top: 4px; }

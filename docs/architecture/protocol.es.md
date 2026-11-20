@@ -74,6 +74,10 @@ JSON bidireccional. Sin tramas binarias.
 {"type":"hint.delta","hint_id":"h-93","text":"- Rollback de migración, Q2\n"}
 {"type":"hint.end","hint_id":"h-93","reason":"complete","tokens":38,"ttft_ms":780}
 {"type":"hint.end","hint_id":"h-93","reason":"cancelled"}
+{"type":"ask.start","ask_id":"q-4","question":"¿Qué presupuesto dijeron?"}
+{"type":"ask.delta","ask_id":"q-4","text":"40k para la fase uno, "}
+{"type":"ask.end","ask_id":"q-4","reason":"complete","tokens":27,"ttft_ms":1400}
+{"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
 {"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational"}]}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
@@ -98,11 +102,49 @@ presupuesto de un segundo: existen para cazar un modelo atascado, no para impone
 Una sugerencia que llega después de eso no va tarde, es ruido, y una consola diciendo
 «writing…» el resto de la llamada es peor que una que dice que falló.
 
+### Preguntas
+
+Una pregunta escrita en la consola (`ask.request`) se responde sobre la conversación hasta
+ese momento, en un hilo aparte de las sugerencias. El núcleo repite la pregunta en
+`ask.start`, para que todas las consolas muestren el mismo hilo; luego transmite la
+respuesta en `ask.delta` y la cierra con `ask.end`. Los motivos son los de una sugerencia,
+pero una respuesta cancelada se queda en pantalla hasta donde llegó: se pidió a propósito.
+Se escribe una respuesta cada vez; una pregunta nueva sustituye a la que está en curso.
+
+El modelo tiene una sola ranura de caché, así que preguntas, sugerencias y resúmenes se
+turnan:
+
+- Una pregunta cancela una sugerencia **especulativa** en curso, y no empieza ninguna
+  especulativa mientras se escribe una respuesta. Una sugerencia que pidió el usuario no se
+  cancela: termina, y la pregunta espera detrás de ella en el servidor del modelo.
+- `hint.request` cancela una pregunta en curso. Pulsar la tecla de sugerencia significa que
+  la conversación necesita el modelo ya.
+- Los resúmenes solo corren cuando no corre nada más, y cualquier otra cosa los cancela.
+
+Una respuesta tiene dos fechas límite, más holgadas que las de una sugerencia: quince
+segundos hasta el primer token, sesenta en total. Ninguna está medida; existen para que la
+consola nunca se quede diciendo «writing…».
+
+Una pregunta recibe el perfil, luego **notas** que resumen la parte más antigua de la
+llamada, luego cada línea posterior palabra por palabra, y luego las tres últimas preguntas
+con sus respuestas, para que una pregunta de seguimiento tenga algo que seguir. Las notas se
+escriben en segundo plano a medida que crece la llamada, mientras el modelo está libre (ver
+[Inferencia](inference.md#preguntas-y-llamadas-largas)). `context` informa de cómo va eso:
+cuántas notas hay, cuántas líneas van literales, si se está escribiendo un resumen, y
+`omitted: true` cuando resumir se ha retrasado tanto que las líneas más antiguas sin resumir
+se están dejando fuera de las preguntas. La consola lo muestra, porque una respuesta sacada
+de un resumen es menos fiable que una sacada de las palabras, y quien lee debe saber cuál
+está recibiendo.
+
+Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
+
 ### De la consola al núcleo
 
 ```json
 {"type":"hint.request","mode":"conversational"}
 {"type":"hint.cancel","hint_id":"h-93"}
+{"type":"ask.request","question":"¿Qué presupuesto dijeron?"}
+{"type":"ask.cancel","ask_id":"q-4"}
 {"type":"session.config","profile_id":"backend-role-acme","language":"es","mode":"conversational"}
 {"type":"session.start"}
 {"type":"session.stop"}
@@ -123,7 +165,9 @@ que la consola pueda decir cuándo está ocurriendo: una herramienta que graba c
 en silencio no es una en la que nadie deba confiar.
 
 Una sesión grabada es un fichero JSON con el perfil que usó, cuándo corrió, la transcripción
-confirmada y las sugerencias con sus métricas. `session.export` renderiza Markdown a partir
+confirmada, las sugerencias con sus métricas, las preguntas con sus respuestas y las notas en
+que el asistente resumió la llamada, para poder comprobar después una respuesta contra lo
+que el modelo recibió de verdad. `session.export` renderiza Markdown a partir
 de él bajo demanda en lugar de guardar una segunda copia, y `session.delete` lo borra:
 borrar tiene que ser tan fácil como grabar. Una sesión vacía no se escribe, así que un
 arranque accidental no entierra las que importan.
@@ -169,7 +213,8 @@ registra: un fichero malo no debe dejar la consola con un selector vacío.
 
 A una consola que se conecta mientras hay una sesión en vivo se le envía además esa sesión
 hasta ahora: cada `transcript.final` en orden y, si se está escribiendo una sugerencia, su
-`hint.start` y un único `hint.delta` con el texto escrito hasta el momento. Un teléfono
+`hint.start` y un único `hint.delta` con el texto escrito hasta el momento, luego cada
+pregunta de la sesión con su respuesta hasta ahora, y un informe `context`. Un teléfono
 cuya pantalla se bloqueó a mitad de la llamada vuelve con la conversación en lugar de una
 página en blanco. Los parciales no se reenvían. Un evento emitido justo entre la conexión y
 la repetición puede llegar dos veces.
@@ -199,6 +244,9 @@ suite.
 | `stt_failed` | Una pasada de reconocimiento lanzó una excepción, o el motor de voz no arrancó en `session.start` (la sesión sigue en `configured`). Si fue una pasada, el carril sigue en pie: un tropiezo de transcripción no debe convertirse en un micrófono muerto el resto de la llamada. |
 | `history_failed` | La grabación está desactivada, o una sesión grabada falta o no se puede leer. |
 | `hint_failed` | La generación lanzó una excepción. El `hint.end` correspondiente lleva `reason: "error"`. |
+| `ask_failed` | Responder una pregunta lanzó una excepción, superó una fecha límite o no produjo nada. El `ask.end` correspondiente lleva `reason: "error"`. |
+| `ask_unavailable` | El backend de modelo configurado no puede responder preguntas. Los dos que se distribuyen sí pueden. |
+| `compact_failed` | Falló el resumen de la parte anterior de la conversación. Se envía una vez hasta que un resumen salga bien; mientras tanto se reintenta cada 30 segundos. Las preguntas siguen funcionando, con menos de la llamada. |
 | `protocol_error` | Código base; no se emite directamente. |
 
 ## Perfiles

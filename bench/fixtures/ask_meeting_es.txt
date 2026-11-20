@@ -1,0 +1,319 @@
+me: Buenos días, gracias por recibirme. Soy Dana Okonkwo, de Meridian Controls.
+them: Buenos días, Dana. Yo soy Ricardo Salgado, jefe de planta aquí en Conservas La Ribera. Y este es Tomás Ferrer, de mantenimiento.
+them: Encantado. Tomás, el que arregla todo lo que los demás rompen.
+me: Encantada, Tomás. Me han dicho que usted es quien mejor conoce la línea.
+them: Bueno, llevo aquí más tiempo que las máquinas, eso seguro.
+them: Antes de empezar, ¿un café? Tenemos una máquina que funciona mejor que la mitad de la planta.
+me: Sí, por favor, solo y sin azúcar.
+them: Perfecto. Bueno, Dana, la idea de hoy es que nos cuente qué podría hacer por nosotros, pero primero le explico un poco cómo estamos.
+me: Me parece muy bien. Prefiero escuchar primero y luego hablar de soluciones.
+them: Mire, la que nos preocupa es la línea 3, la de envasado de tomate triturado en bote de cristal.
+them: Esa línea saca ciento veinte envases por minuto cuando va bien. El problema es que no siempre va bien.
+me: Ciento veinte por minuto en cristal ya es una cadencia seria. ¿Qué equipos tiene la línea?
+them: Tenemos la llenadora, la cerradora, el túnel de pasteurización, la etiquetadora y al final la paletizadora.
+them: La llenadora la controla un PLC Siemens, un S7-1200. Lo pusieron cuando se renovó la llenadora hace unos seis años.
+them: Y la etiquetadora y la paletizadora van con un Omron, un CJ2M, que es más antiguo. Vino con la máquina de segunda mano.
+me: O sea, dos fabricantes conviviendo en la misma línea. Es más común de lo que parece.
+them: Sí, y no se hablan entre ellos. Cada uno va a su aire. Si la paletizadora se para, la llenadora sigue llenando hasta que se acumula todo.
+me: Entiendo. ¿Y hoy cómo se enteran de que algo se ha parado?
+them: Pues porque alguien lo ve, o porque suena una baliza. No tenemos nada centralizado. Ni pantallas en la oficina ni nada.
+them: Hay un SCADA viejo en la etiquetadora, de cuando vino la máquina, pero solo lo mira el operario de esa zona.
+me: ¿Ese SCADA guarda histórico?
+them: Guarda algo, pero nadie lo ha sacado nunca. Creo que ni sabemos dónde lo guarda.
+me: Vale, eso lo apunto para revisarlo en la visita.
+them: Le cuento lo que de verdad me quita el sueño. El turno de noche.
+them: De diez de la noche a seis de la mañana no hay ningún técnico en planta. Hay operarios, pero si algo falla en serio, no saben arreglarlo.
+them: Y tenemos de media tres paradas nocturnas por semana. Tres. Algunas son de diez minutos, otras de dos horas.
+me: ¿Y quién decide qué hacer cuando pasa?
+them: El jefe de turno me llama a mí o a Tomás. A veces a las tres de la mañana.
+them: Y yo cogiendo el coche a las tres de la mañana para ver que era un sensor sucio. Eso no puede ser.
+me: Ya. Lo primero que les ayudaría sería ver desde casa qué ha pasado antes de decidir si hay que ir.
+them: Exacto. Eso es justo lo que queremos. Ver en remoto, desde el móvil, qué está parado y por qué.
+me: Tomo nota. ¿Y aparte de las paradas, hay otro problema que les cueste dinero?
+them: Las mermas. Perdemos alrededor de un cuatro por ciento de producto por sobrellenado en la llenadora.
+them: La llenadora se desajusta a lo largo del turno, y como nadie mide el peso en continuo, llenamos de más para no quedarnos cortos.
+me: Un cuatro por ciento en tomate a esa cadencia es mucho dinero al año.
+them: Mucho. El director financiero me lo recuerda cada mes.
+me: ¿Tienen alguna báscula de control al final de la línea?
+them: Tenemos una controladora de peso, pero solo rechaza los botes que van cortos. No guarda nada ni avisa de la tendencia.
+me: Eso es interesante, porque si la controladora tiene salida de datos, se podría aprovechar sin tocar la llenadora.
+them: No sé si tiene salida. Tomás, ¿tú sabes?
+them: Tiene un puerto serie, creo. Nunca lo hemos conectado a nada.
+me: Con un puerto serie ya podemos trabajar. Lo veremos en la visita.
+them: Mire, Dana, le voy a ser sincero. Hace un tiempo tuvimos una mala experiencia con un integrador.
+me: Cuénteme, me interesa saberlo.
+them: Fue una empresa, Automatismos Delta. Nos prometieron una solución llave en mano para la línea 2.
+them: Vinieron un fin de semana a instalar, y el lunes la línea no arrancaba. Estuvimos cuarenta y ocho horas parados. Dos días enteros.
+them: Y en plena campaña. Perdimos un pedido de un cliente de Francia.
+me: Lo siento mucho. Entiendo perfectamente la desconfianza.
+them: Así que lo primero que le pido es que no me pare la línea. Lo que haga, que se pueda deshacer.
+me: Totalmente de acuerdo. Yo trabajo siempre por fases, y cada fase tiene que poder retirarse sin que la línea lo note.
+me: La primera fase normalmente es solo de lectura. Leemos datos de los PLC, no escribimos nada en ellos.
+them: ¿Solo leer? ¿Seguro que no toca la programación?
+me: Seguro. Si un día quieren quitarlo, desconectan un cable y la línea sigue exactamente igual que hoy.
+them: Eso me gusta más.
+them: A mí lo que me preocupa es otra cosa. Si me van a poner cacharros inalámbricos, ya le digo que no.
+me: ¿Por qué, Tomás? Cuénteme su experiencia.
+them: Porque esta nave está llena de cámaras frigoríficas y las paredes son de panel sándwich, con chapa. El wifi aquí no llega a ningún sitio.
+them: Probamos unos sensores de temperatura inalámbricos hace dos años y perdían la conexión cada media hora. Un desastre.
+me: Le entiendo. Con panel sándwich metálico el inalámbrico sufre mucho. Mi propuesta sería ir por cable.
+me: Modbus TCP sobre cable de red industrial. Es lo más aburrido que existe, y por eso funciona.
+them: Hombre, si es por cable, la cosa cambia.
+them: ¿Y por dónde pasaría el cable? Porque no quiero zanjas ni agujeros nuevos en las paredes.
+me: Eso hay que verlo en la visita. Normalmente se aprovechan las bandejas que ya existen.
+them: Hay una bandeja que va por encima de toda la línea 3. Tiene sitio.
+me: Perfecto, entonces probablemente no haga falta obra.
+them: Vale. Ya me va convenciendo un poco.
+them: Bueno, el café se nos enfría. Cuéntenos un poco qué hace Meridian exactamente.
+me: Nos dedicamos a la telemetría industrial, sobre todo en plantas de alimentación. Medimos caudal, temperatura, pesos, y los centralizamos.
+me: Ahora mismo tenemos unos cuatrocientos equipos en campo enviando datos a nuestra plataforma.
+them: ¿En plantas como esta?
+me: Parecidas. Una de zumos, dos cárnicas, una láctea. Ninguna de conservas todavía, para ser honesta.
+them: Bueno, el tomate no muerde.
+me: Eso espero. Lo que sí tienen todas en común es que mezclan equipos de varias épocas y fabricantes.
+them: Como nosotros.
+me: Exacto. Por eso nuestro sistema no depende de ningún fabricante. Hablamos Modbus, hablamos con Siemens, con Omron, con lo que haya.
+them: ¿Y los datos dónde se guardan? ¿En su nube?
+me: Pueden estar en nuestra plataforma o en un servidor suyo, en planta. Eso lo deciden ustedes.
+them: Prefiero en planta, la verdad. Pero eso tendría que hablarlo con sistemas.
+me: Claro. ¿Quién lleva sistemas aquí?
+them: Lucía Méndez, la responsable de sistemas. Ella controla la red y la VPN.
+them: Tenemos una VPN de Fortinet para acceder desde fuera. Lucía es muy estricta con eso.
+me: Me parece bien que lo sea. ¿Podría hablar con ella antes de la visita?
+them: Sí, le paso su contacto. Le va a preguntar muchas cosas de seguridad.
+me: Mejor. Prefiero que pregunte antes que después.
+them: Oiga, y una cosa. ¿Esto lo vería también el jefe de turno de noche? Porque él es el primero que tiene que saber qué pasa.
+me: Sí, la idea es que el jefe de turno tenga una pantalla en planta y una vista en el móvil.
+them: ¿Y avisos? ¿Le llegaría un aviso si se para la paletizadora?
+me: Se pueden configurar alertas. Por correo, por SMS, por una aplicación de mensajería.
+them: Por aplicación de mensajería no. Hubo un lío con eso aquí y la dirección no quiere grupos de mensajería para temas de producción.
+them: Correo y SMS, eso sí.
+me: Apuntado: alertas por correo y SMS, nada de aplicaciones de mensajería.
+them: Y que no avise de tonterías, por favor. Si me llega un aviso cada cinco minutos, al tercer día lo silencio.
+me: Totalmente. Al principio se calibran los umbrales con ustedes. Mejor pocas alertas buenas que muchas que nadie lee.
+them: Eso lo firmo.
+them: Tomás, cuéntale lo del túnel, que eso también es un problema.
+them: El túnel de pasteurización. La temperatura la controla su propio regulador, pero no tenemos registro continuo.
+them: Para la auditoría de calidad apuntamos la temperatura a mano cada hora en una hoja.
+me: ¿En papel?
+them: En papel. Y si el auditor pregunta qué pasó entre las tres y las cuatro, pues no lo sabemos.
+me: El registro de temperatura del túnel sería muy fácil de añadir. Es de lo primero que yo haría.
+them: ¿Y eso le valdría al auditor?
+me: Si el registro es continuo, con fecha y hora, y no se puede modificar, normalmente sí. Lo confirmaría con su responsable de calidad.
+them: Lo hablaré con calidad.
+them: Bueno, Dana, vamos a lo que importa. ¿Cuánto tiempo tardaría una primera fase?
+me: Antes de ver la planta, no le voy a dar un plazo. No quiero hacerle lo mismo que el integrador anterior.
+them: Ya, pero algo me podrá decir. Aunque sea un orden de magnitud.
+me: Le diré cómo trabajamos. Primero la visita técnica, luego una propuesta por escrito con alcance y fases, y luego el calendario.
+me: Lo que sí le puedo decir es que la primera fase, solo lectura, no requiere parar la línea.
+them: Bien. Porque le adelanto la fecha que me importa.
+them: Necesitamos tenerlo funcionando antes de la campaña de tomate, que empieza en julio. En julio aquí no se puede tocar nada.
+me: Entendido. Antes de julio. Lo tendré en cuenta para el calendario.
+them: Y en la campaña trabajamos tres turnos, siete días. Ahí es cuando más falta nos hace ver qué pasa de noche.
+me: Tiene sentido. Entonces el objetivo es que el sistema esté probado y estable antes de esa fecha.
+them: Eso es.
+them: Perdone, que me están llamando. Un momento.
+them: Ya está. Era de expediciones, un camión que llega tarde. Lo de siempre.
+me: Sin problema.
+them: ¿Por dónde íbamos? Ah, sí, los plazos.
+them: Bueno, Tomás, cuéntale lo del Omron, que tú lo sabes mejor.
+them: El Omron, el CJ2M. Tiene un puerto Ethernet, pero está ocupado por el SCADA viejo de la etiquetadora.
+them: Si lo desconecto, el SCADA deja de ver la máquina y el operario se queda ciego.
+me: Entonces no conviene tocar ese puerto. Hay otra opción: añadir un módulo de comunicación al PLC.
+me: Para el CJ2M existe el módulo CJ1W-EIP21, de EtherNet/IP. Se añade al bastidor y da un segundo puerto de red.
+them: ¿Y cuánto cuesta eso?
+me: El módulo ronda los mil doscientos euros, más la instalación. Habría que ver si hay hueco libre en el bastidor.
+them: Creo que hay un hueco. Lo miro.
+them: Mil doscientos euros por un módulo. Caro, pero si evita tocar el SCADA, vale la pena.
+me: Y además es reversible. Si un día quieren quitarlo, se saca el módulo y el PLC queda como estaba.
+them: Eso me gusta. Reversible. Me gusta esa palabra.
+me: Es la palabra clave de todo lo que hacemos.
+them: ¿Y el Siemens? ¿Ese también necesita algo?
+me: El S7-1200 tiene comunicación por red de serie. En principio se puede leer directamente, sin añadir nada.
+them: Bien, uno menos.
+them: Oiga, y con los datos de la llenadora, ¿podríamos ajustar el sobrellenado?
+me: En la primera fase solo mediríamos. Ver cuánto se desajusta y cuándo. El ajuste vendría después, en otra fase, y con ustedes decidiendo.
+them: Primero medir, luego tocar. Me parece sensato.
+them: Con medir ya sabríamos si es la máquina o es el operario.
+me: Exacto. Muchas veces la tendencia lo dice todo. Si se desajusta siempre a la misma hora, suele ser temperatura o desgaste.
+them: Ahora que lo dice, por la tarde siempre se desajusta más. Nunca lo habíamos pensado.
+me: Pues eso es lo que querremos ver con datos.
+them: Bueno, hablemos de dinero, que es lo que me van a preguntar arriba.
+them: Le adelanto que la dirección ha aprobado un presupuesto para la fase uno. Cuarenta y cinco mil euros. 45.000.
+me: Gracias por decírmelo, eso ayuda mucho a dimensionar.
+me: No le voy a dar una cifra hoy, pero con ese marco puedo plantear una primera fase realista.
+them: Le pido que no se lo gaste todo en la primera fase, que luego me piden resultados para la segunda.
+me: Lógico. La primera fase tiene que demostrar valor con poco. Si no lo demuestra, no tiene sentido seguir.
+them: Así me gusta.
+them: Y otra cosa, el mantenimiento del sistema. ¿Quién lo mantiene después?
+me: Ofrecemos un contrato de soporte, pero la idea es que Tomás y su equipo puedan manejarlo sin depender de nosotros.
+them: ¿Formación?
+me: Sí. Formación para mantenimiento y para los jefes de turno. Y documentación de todo lo instalado.
+them: Documentación de verdad, no un PDF de dos páginas.
+me: De verdad. Esquemas, direcciones de red, lista de señales, y qué hacer si algo falla.
+them: Eso nunca nos lo dio nadie.
+them: El integrador anterior se fue y nos dejó un armario lleno de cables sin etiquetar.
+me: Lo siento. Nosotros etiquetamos todo. Es parte del trabajo, no un extra.
+them: Bien.
+them: Oiga, Dana, ¿y qué pasa si se cae la red? Si se va el enlace, ¿se pierden los datos?
+me: Buena pregunta. El equipo que instalamos en planta guarda los datos localmente. Si se cae la red, sigue guardando, y cuando vuelve, lo envía todo.
+them: ¿Cuánto tiempo aguanta guardando?
+me: Semanas, según cuántas señales leamos. No se pierde nada por un corte de red.
+them: ¿Y la línea? Si se cae su sistema, ¿la línea se para?
+me: No. Nuestro sistema solo lee. Si se cae entero, la línea sigue funcionando como hoy. Solo dejarían de ver los datos.
+them: Eso es importante para mí. Que si falla lo suyo, no falle lo mío.
+me: Es la condición número uno.
+them: Bueno, ¿y la visita técnica? ¿Cuándo podría venir?
+me: Cuando ustedes digan. Preferiría venir un día con la línea funcionando, para ver cómo trabaja de verdad.
+them: Le propongo el martes 9 de diciembre, a las ocho de la mañana. Así ve el cambio de turno.
+me: Martes 9 de diciembre a las ocho. Me viene bien.
+them: Tomás, ese día estás, ¿no?
+them: Sí, ese día estoy de mañana.
+me: Perfecto. Traeré a un técnico de mi equipo para revisar los armarios.
+them: ¿Necesitan algo de nosotros para la visita?
+me: Acceso a los armarios eléctricos de la línea, y si es posible, los esquemas que tengan, aunque estén incompletos.
+them: Esquemas tenemos algunos. Los de la llenadora están bien. Los del Omron, regular.
+me: Con lo que haya, me vale.
+them: Y los EPIs, que aquí es obligatorio. Casco, gafas, calzado de seguridad.
+me: Por supuesto, traeremos los nuestros.
+them: Y una redecilla para el pelo en la zona de llenado. Higiene alimentaria.
+me: Entendido.
+them: Bueno, ¿qué más le puedo contar? Pregunte lo que quiera.
+me: Me gustaría entender las paradas. ¿Tienen registro de por qué se para la línea?
+them: Registro, registro, no. El jefe de turno apunta en el parte, pero cada uno escribe como quiere.
+them: Uno pone «parada paletizadora», otro pone «atasco final de línea». Es lo mismo y parece distinto.
+me: Eso es muy habitual. Con datos de los PLC podemos saber qué máquina se paró primero, que es lo que de verdad importa.
+them: Lo de qué se paró primero es clave. Porque cuando se para una, se paran todas en cadena.
+me: Exacto. Y la que se paró primero es la causa. Las demás son consecuencia.
+them: Nunca lo había pensado así.
+them: Yo siempre culpo a la etiquetadora.
+them: Y casi siempre tienes razón, Tomás.
+them: Casi siempre.
+me: Pues con datos sabremos si es casi siempre o siempre.
+them: Me gusta. Así Tomás deja de tener razón por intuición.
+them: Oiga, le cuento algo más de la línea, que no le he dicho.
+them: El cambio de formato. Cuando pasamos de bote de medio kilo a bote de un kilo, perdemos casi una hora ajustando.
+me: ¿Una hora entera?
+them: Una hora. Y lo hacemos dos o tres veces por semana.
+me: Eso también se podría medir. Cuánto dura cada cambio, quién lo hace, y si mejora con el tiempo.
+them: Eso sería interesante para la fase dos, ¿no?
+me: Podría ser. En la fase uno me centraría en paradas, mermas y temperatura del túnel. Lo más urgente.
+them: Paradas, mermas y túnel. Me parece bien.
+them: Lo del cambio de formato lo dejamos para después.
+me: Apuntado para la fase dos.
+them: Y ya que hablamos de fases, ¿cuántas fases ve usted?
+me: Sin ver la planta, diría tres. La primera, medir. La segunda, avisar y analizar. La tercera, si ustedes quieren, actuar sobre las máquinas.
+them: ¿Actuar sobre las máquinas? Eso me da más miedo.
+me: Por eso va la tercera, y solo si ustedes quieren. Muchas plantas se quedan en la segunda y están contentas.
+them: Ya. Bueno, vamos paso a paso.
+them: Perdón, voy a pedir más café. ¿Quiere otro?
+me: No, gracias, con uno estoy bien.
+them: Yo sí quiero otro.
+them: Ahora vuelvo.
+them: Bueno, ya estoy. Me he cruzado con el de calidad y le he comentado lo del túnel. Le ha encantado la idea.
+me: Me alegro. Si quiere, en la visita podemos hablar también con él.
+them: Sí, le diré que se pase.
+them: Oiga, una cosa que me preguntará dirección. ¿Esto tiene licencias anuales?
+me: Depende de dónde se guarden los datos. Si es en su servidor, en planta, hay una licencia inicial y un soporte opcional.
+me: Si es en nuestra plataforma, hay una cuota anual que incluye el almacenamiento y las actualizaciones.
+them: Ya le dije que prefiero en planta.
+me: Entonces en la propuesta lo plantearé así, con servidor en planta. Y lo valido con Lucía.
+them: Perfecto.
+them: ¿Y el servidor quién lo pone?
+me: Podemos suministrarlo nosotros, o usar uno suyo si Lucía tiene capacidad. Es una máquina modesta, no hace falta nada especial.
+them: Lucía tiene servidores, pero siempre dice que están llenos.
+me: Lo vemos con ella. Si hace falta, lo incluimos en la propuesta.
+them: Bien.
+them: Dana, ¿y cuántas señales leerían? Para que me haga una idea.
+me: En la fase uno, unas sesenta u ochenta señales. Estados de marcha y paro de cada máquina, alarmas, contadores, temperatura del túnel y peso.
+them: ¿Peso de la controladora?
+me: Sí, si conseguimos conectar el puerto serie que decía Tomás.
+them: Lo miro antes de la visita. A ver si encuentro el manual.
+me: Si encuentra el modelo exacto, me lo pasa y lo busco yo.
+them: Vale.
+them: Oiga, y en cuanto a la seguridad informática, ¿esto abre algún agujero en la red?
+me: No debería. El equipo en planta solo lee de los PLC, y si hay acceso desde fuera, va por la VPN que ya tienen.
+me: No abrimos puertos nuevos hacia internet. Todo lo que salga, sale por donde Lucía diga.
+them: Eso se lo va a preguntar ella, seguro. Con esas palabras.
+me: Me lo preparo entonces.
+them: Bueno, déjeme que le cuente un poco la historia de la planta, que siempre ayuda.
+them: La planta es de los años ochenta. Empezó con una sola línea de tomate entero pelado.
+them: Luego se añadieron la línea 2, de pimiento, y la línea 3, la de triturado, que es la que más vende ahora.
+them: La línea 1 sigue funcionando, pero solo en campaña.
+me: ¿Y la línea 2, la del integrador anterior, cómo está ahora?
+them: Funciona, pero con lo mínimo. Quitamos casi todo lo que nos pusieron.
+them: Por eso le digo que no quiero repetir.
+me: Lo entiendo. Y le propongo una cosa: si la fase uno no les convence, la retiramos sin coste de desinstalación.
+them: ¿Eso lo pondría por escrito?
+me: Sí, en la propuesta.
+them: Eso me da bastante tranquilidad.
+them: A mí también.
+them: Tomás, que lo digas tú es mucho.
+them: Bueno, no te acostumbres.
+me: Tomaré nota de que Tomás está tranquilo.
+them: Bueno, hablemos de cómo seguimos.
+them: Usted viene a la visita, ve la planta, y luego nos manda una propuesta. ¿Cuánto tarda la propuesta?
+me: Una semana después de la visita, más o menos. Quiero hacerla bien, no rápido.
+them: Una semana me vale.
+them: Y luego yo la presento a dirección. Ellos se reúnen la primera semana de cada mes.
+me: Entonces conviene que la propuesta esté antes de esa reunión.
+them: Sí, porque si no, se va un mes.
+me: Entendido. Lo tengo en cuenta.
+them: Oiga, otra cosa. ¿Han trabajado con cristal? Porque el cristal rompe y lo ensucia todo.
+me: En la planta de zumos trabajan con cristal. Los sensores van protegidos y en zonas donde no llegan los restos.
+them: Bien, porque aquí cuando rompe un bote, rompe en serio.
+them: Y el tomate se pega a todo.
+me: Lo tendremos en cuenta en la ubicación de cada sensor. Eso también se ve en la visita.
+them: Vale.
+them: Tomás, ¿tienes alguna pregunta más?
+them: Una. ¿Los equipos que instalan, de qué marca son? Porque si se estropean, necesito repuestos.
+me: Usamos equipos industriales estándar, de marcas que se compran en cualquier distribuidor. No hay nada propietario en el hardware.
+them: Eso me gusta. Que no tenga que llamarles para un repuesto.
+me: Exacto. Y le dejaremos una lista de repuestos recomendados.
+them: Perfecto.
+them: Bueno, Dana, creo que por hoy está bastante claro.
+them: Antes de irse, déjeme comentarle una cosa que ha cambiado.
+them: Esta mañana, antes de que llegara, hablé con el director financiero.
+them: Me ha dicho que ha habido un recorte. El presupuesto de la fase uno ya no es cuarenta y cinco mil.
+them: Se queda en treinta y ocho mil euros. 38.000. Me lo ha confirmado hace una hora.
+me: Gracias por avisarme. Treinta y ocho mil para la fase uno. Ajustaré la propuesta a esa cifra.
+them: Lo siento, ya sabe cómo son los de finanzas.
+me: No se preocupe. Con treinta y ocho mil se puede hacer una primera fase buena si nos centramos en lo esencial.
+them: Paradas, mermas y túnel.
+me: Exacto. Y el módulo del Omron entra ahí.
+them: Bien.
+them: Y otra cosa. Lo de la visita. El martes 9 me acaban de decir que hay auditoría de un cliente.
+them: No podemos tener visitas ese día. ¿Le viene bien el jueves 11 de diciembre, a la misma hora, a las ocho?
+me: Jueves 11 de diciembre a las ocho. Sí, me viene bien. Cambio la fecha.
+them: Perfecto. Tomás, el jueves 11 estás, ¿no?
+them: El jueves estoy de mañana también. Sin problema.
+me: Entonces queda el jueves 11 de diciembre a las ocho de la mañana, en la entrada principal.
+them: En la entrada de proveedores, mejor. Por la principal tendría que pasar por oficinas y es un lío.
+me: Entrada de proveedores, entonces.
+them: Allí le recibe Tomás.
+them: Allí estaré.
+me: Una pregunta antes de irme. ¿El contacto de Lucía me lo pasan por correo?
+them: Sí, se lo mando esta tarde. Su correo y su teléfono.
+me: Gracias. Hablaré con ella antes del jueves.
+them: Y nosotros ¿qué tenemos que preparar para el jueves?
+me: Acceso a los armarios, los esquemas que tengan, y si Tomás encuentra el modelo de la controladora de peso, mejor.
+them: Lo miro mañana.
+me: Y otra cosa. Si pueden apuntar las paradas nocturnas de estos días con la hora, me ayudaría a preparar la visita.
+them: Le diré al jefe de turno que las apunte con la hora. Aunque escriba como quiera.
+me: Con la hora me basta.
+them: Bueno, Dana, ha sido un placer. Me voy más tranquilo que con el anterior.
+me: El placer es mío. Les agradezco la sinceridad, sobre todo con lo del integrador anterior.
+them: Es que si no lo cuento, me reviento.
+me: Lo entiendo. Les resumo lo que me llevo para asegurarme de que lo he entendido bien.
+me: Línea 3, ciento veinte envases por minuto, un Siemens y un Omron que no se hablan.
+me: Tres paradas nocturnas por semana sin técnico, un cuatro por ciento de mermas por sobrellenado, y el túnel registrado a mano.
+me: Primera fase solo de lectura, por cable, reversible, con treinta y ocho mil euros, antes de la campaña de julio.
+them: Perfecto, es eso.
+me: Y por mi parte, me comprometo a enviarles el lunes un resumen de esta reunión por escrito, para que lo tengan antes de la visita.
+them: ¿El lunes? Muy bien. Así se lo paso a dirección.
+me: Y una semana después de la visita, la propuesta completa con alcance, fases y calendario.
+them: De acuerdo.
+them: Le acompaño a la salida.
+me: Gracias. Hasta el jueves, Tomás.
+them: Hasta el jueves. Y traiga calzado de seguridad, que aquí resbala.
+me: Lo traeré. Hasta luego.

@@ -38,6 +38,11 @@ MODES: Final[frozenset[str]] = frozenset({"conversational", "technical", "busine
 HINT_TRIGGERS: Final[frozenset[str]] = frozenset({"manual", "speculative"})
 HINT_END_REASONS: Final[frozenset[str]] = frozenset({"complete", "cancelled", "error"})
 
+#: Longest question the console may type. A question is read by a person
+#: sitting in a meeting; past this it is a paste, and a paste of that size would
+#: crowd the conversation itself out of the model's context.
+MAX_QUESTION_CHARS: Final = 2000
+
 #: The only audio format the core accepts. Both values are fixed rather than
 #: negotiated: 16 kHz is what the speech models consume, and a 20 ms frame is
 #: what the voice activity detector steps on.
@@ -310,6 +315,63 @@ def hint_end(
     return json.dumps(event)
 
 
+def ask_start(ask_id: str, question: str) -> str:
+    """A typed question has been accepted and its answer is being written.
+
+    The question is echoed so every console shows the same thread, including
+    one that did not type it.
+    """
+    return json.dumps({"type": "ask.start", "ask_id": ask_id, "question": question})
+
+
+def ask_delta(ask_id: str, text: str) -> str:
+    return json.dumps({"type": "ask.delta", "ask_id": ask_id, "text": text})
+
+
+def ask_end(
+    ask_id: str,
+    reason: HintEndReason,
+    *,
+    tokens: int | None = None,
+    ttft_ms: int | None = None,
+) -> str:
+    """End of an answer. Same reasons as a hint.
+
+    Unlike a hint, a cancelled answer stays on screen as far as it got: it was
+    asked for on purpose, and the person may still want the half they have.
+    """
+    if reason not in HINT_END_REASONS:
+        raise MalformedMessage(f"unknown ask end reason {reason!r}")
+    event: dict[str, Any] = {"type": "ask.end", "ask_id": ask_id, "reason": reason}
+    if tokens is not None:
+        event["tokens"] = tokens
+    if ttft_ms is not None:
+        event["ttft_ms"] = ttft_ms
+    return json.dumps(event)
+
+
+def context(notes: int, literal_lines: int, compacting: bool, omitted: bool) -> str:
+    """What a question would be given right now.
+
+    ``notes`` summarize the oldest part of the conversation; ``literal_lines``
+    are carried word for word. ``omitted`` means summarizing has fallen behind
+    and the oldest unsummarized lines are being left out of questions. Shown in
+    the console, because an answer from a summary is less reliable than one
+    from the words, and the reader should know which they are getting.
+    """
+    if notes < 0 or literal_lines < 0:
+        raise MalformedMessage("context counts must not be negative")
+    return json.dumps(
+        {
+            "type": "context",
+            "notes": notes,
+            "literal_lines": literal_lines,
+            "compacting": compacting,
+            "omitted": omitted,
+        }
+    )
+
+
 def profiles(entries: list[dict[str, str]]) -> str:
     """The profiles the core can load.
 
@@ -385,6 +447,18 @@ class HintCancel:
 
 
 @dataclass(frozen=True, slots=True)
+class AskRequest:
+    """A question typed into the console, about the conversation so far."""
+
+    question: str
+
+
+@dataclass(frozen=True, slots=True)
+class AskCancel:
+    ask_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SessionConfig:
     """Static context for a session.
 
@@ -456,6 +530,8 @@ class SessionStop:
 ConsoleCommand = (
     HintRequest
     | HintCancel
+    | AskRequest
+    | AskCancel
     | SessionConfig
     | SessionStart
     | SessionStop
@@ -475,6 +551,8 @@ CONTEXT_SECTIONS: Final[frozenset[str]] = frozenset({"resume", "role", "notes"})
 _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "hint.request": frozenset({"type", "mode"}),
     "hint.cancel": frozenset({"type", "hint_id"}),
+    "ask.request": frozenset({"type", "question"}),
+    "ask.cancel": frozenset({"type", "ask_id"}),
     "session.config": frozenset({"type", "profile_id", "language", "mode"}),
     "session.start": frozenset({"type"}),
     "session.stop": frozenset({"type"}),
@@ -507,6 +585,21 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
         if not hint_id:
             raise MalformedMessage("hint_id must not be empty")
         return HintCancel(hint_id=hint_id)
+    if kind == "ask.request":
+        question = _require(obj, "question", str).strip()
+        if not question:
+            raise MalformedMessage("question must not be blank")
+        if len(question) > MAX_QUESTION_CHARS:
+            raise MalformedMessage(
+                f"question is {len(question)} characters; at most "
+                f"{MAX_QUESTION_CHARS} are accepted"
+            )
+        return AskRequest(question=question)
+    if kind == "ask.cancel":
+        ask_id = _require(obj, "ask_id", str)
+        if not ask_id:
+            raise MalformedMessage("ask_id must not be empty")
+        return AskCancel(ask_id=ask_id)
     if kind == "session.config":
         profile_id = _require(obj, "profile_id", str)
         if not profile_id:

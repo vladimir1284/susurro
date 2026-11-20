@@ -23,6 +23,14 @@ export const EMPTY = Object.freeze({
   // One open partial per lane, or null. Replaced on every recognizer pass.
   partials: { mic: null, far: null },
   hint: null,
+  // Questions typed into the console and their answers, oldest first. Unlike
+  // hints, a cancelled or failed answer stays: it was asked for on purpose.
+  asks: [],
+  // What a question would be given right now, as the core reports it: how many
+  // notes summarize the oldest part of the call, whether a summary is being
+  // written, and whether lines are being left out because summarizing fell
+  // behind. Null until the first report.
+  context: null,
   // The profile open in the editor, or null when it is closed. Held
   // separately from `profiles` because that list carries labels only.
   editing: null,
@@ -60,7 +68,13 @@ export function apply(state, event) {
         // to the session, and showing the last one behind the next is worse
         // than showing nothing.
         ...(event.session === "idle" || event.session === "configured"
-          ? { lines: [], partials: { mic: null, far: null }, hint: null }
+          ? {
+              lines: [],
+              partials: { mic: null, far: null },
+              hint: null,
+              asks: [],
+              context: null,
+            }
           : {}),
       };
 
@@ -146,6 +160,38 @@ export function apply(state, event) {
         },
       };
 
+    case "ask.start": {
+      // A console that reconnects is sent the whole thread again; a question
+      // it already has is replaced, not shown twice.
+      const fresh = { id: event.ask_id, question: event.question, text: "", done: false };
+      const others = state.asks.filter((ask) => ask.id !== event.ask_id);
+      return { ...state, asks: [...others, fresh].slice(-MAX_ASKS) };
+    }
+
+    case "ask.delta":
+      return updateAsk(state, event.ask_id, (ask) => ({ ...ask, text: ask.text + event.text }));
+
+    case "ask.end":
+      return updateAsk(state, event.ask_id, (ask) => ({
+        ...ask,
+        done: true,
+        reason: event.reason,
+        failed: event.reason === "error",
+        cancelled: event.reason === "cancelled",
+        ttft_ms: event.ttft_ms,
+      }));
+
+    case "context":
+      return {
+        ...state,
+        context: {
+          notes: event.notes,
+          literalLines: event.literal_lines,
+          compacting: event.compacting,
+          omitted: event.omitted,
+        },
+      };
+
     case "error":
       return {
         ...state,
@@ -155,6 +201,20 @@ export function apply(state, event) {
     default:
       return state;
   }
+}
+
+//: Questions kept on screen. A long call can have many; the oldest scroll away
+//: here, but stay in the recording.
+const MAX_ASKS = 30;
+
+function updateAsk(state, id, change) {
+  if (!state.asks.some((ask) => ask.id === id)) return state;
+  return { ...state, asks: state.asks.map((ask) => (ask.id === id ? change(ask) : ask)) };
+}
+
+export function pendingAsk(state) {
+  const last = state.asks.at(-1);
+  return last && !last.done ? last : null;
 }
 
 export function speaker(lane) {

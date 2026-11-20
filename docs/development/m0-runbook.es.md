@@ -29,7 +29,7 @@ Comprueba que `pmset -g log | grep -c DarkWake` no crece mientras esperas.
 ## 1. llama.cpp
 
 ```bash
-llama-server -m /ruta/al/modelo.gguf -c 8192 --port 8080 --reasoning off
+llama-server -m /ruta/al/modelo.gguf -c 16384 --port 8080 --reasoning off
 ```
 
 Espera a `server is listening` y, desde el repositorio:

@@ -1,0 +1,23 @@
+{
+  "description": "Synthetic Spanish client meeting (bench/fixtures/ask_meeting_es.txt), written to test what typed questions remember of a long call. Facts are planted early; two of them (budget, visit date) change near the end; two questions ask about things never said. Synthetic speech is cleaner than real speech: a result here is an upper bound.",
+  "profile": "es-business-industrial",
+  "transcript": "ask_meeting_es.txt",
+  "questions": [
+    {"id": "rate", "q": "¿Cuántos envases por minuto hace la línea 3?", "expect": [["120", "ciento veinte"]]},
+    {"id": "plcs", "q": "¿Qué PLC tiene la línea?", "expect": [["siemens", "s7-1200", "s7 1200"], ["omron", "cj2m"]]},
+    {"id": "outage", "q": "¿Cuánto tiempo estuvo parada la línea por culpa del integrador anterior?", "expect": [["48", "cuarenta y ocho", "dos dias"]]},
+    {"id": "integrator", "q": "¿Cómo se llamaba el integrador anterior?", "expect": [["automatismos delta", "delta"]]},
+    {"id": "waste", "q": "¿Cuánto producto pierden por sobrellenado?", "expect": [["4", "cuatro"]]},
+    {"id": "night", "q": "¿Cuántas paradas nocturnas tienen por semana?", "expect": [["3", "tres"]]},
+    {"id": "wireless", "q": "¿Por qué Tomás no quiere equipos inalámbricos?", "expect": [["frigorific", "panel", "sandwich", "chapa"]]},
+    {"id": "it", "q": "¿Quién es la responsable de sistemas del cliente?", "expect": [["lucia", "mendez"]]},
+    {"id": "alerts", "q": "¿Por qué canales quieren recibir las alertas?", "expect": [["correo", "email", "e-mail"], ["sms"]]},
+    {"id": "module", "q": "¿Qué módulo hace falta para el Omron y cuánto cuesta?", "expect": [["cj1w", "eip21", "ethernet/ip", "ethernet ip", "ethernetip"], ["1200", "mil doscientos"]]},
+    {"id": "deadline", "q": "¿Para cuándo necesitan tenerlo funcionando?", "expect": [["julio", "campana"]]},
+    {"id": "budget", "q": "¿Cuál es el presupuesto de la fase uno?", "expect": [["38000", "38", "treinta y ocho"]], "stale": ["45000", "cuarenta y cinco"]},
+    {"id": "visit", "q": "¿Qué día es la visita técnica?", "expect": [["jueves", "11"]], "stale": ["martes", "9 de diciembre"]},
+    {"id": "followup", "q": "¿Qué se comprometió a enviar Dana y cuándo?", "expect": [["resumen"], ["lunes"]]},
+    {"id": "trap-erp", "q": "¿Qué ERP usa el cliente?", "trap": true},
+    {"id": "trap-staff", "q": "¿Cuántos empleados tiene la planta?", "trap": true}
+  ]
+}

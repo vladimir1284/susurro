@@ -133,3 +133,73 @@ resumes speaking, the in-flight generation is cancelled and discarded.
 
 The cost is wasted compute on discarded generations. On a dedicated machine that is
 capacity nobody else was using, which makes it close to free.
+
+## Questions and long calls
+
+Besides hints, the console takes typed questions about the call: "what did they say the
+budget was?", forty minutes after it was said. A hint can afford to forget — its window
+(above) drops the oldest lines when the transcript outgrows it — but a question cannot,
+because the start of the meeting is exactly what it will be asked about.
+
+An hour of speech is tens of thousands of characters, more than fits in the 16k context
+(`--ctx-size 16384`) beside the preamble. So the assistant keeps the call in two parts
+(`core/session/memory.py`):
+
+- **Notes**: short summaries of closed blocks of the conversation, oldest first.
+- **Literal**: every line after the last summarized block, word for word.
+
+When the literal part passes `[llm] memory_compact_chars` (8000), its oldest
+`memory_block_chars` (4000, whole lines, never the newest) are summarized into a note.
+When the notes pass `memory_notes_chars` (20000, about 4,800 tokens measured with the
+hint model's tokenizer), two neighbouring notes are merged into one: the oldest pair at the
+same level, like the carries of a binary counter, so each line goes through about log2(n)
+merges rather than the oldest note going through every one. A question is given the preamble, the notes, the literal part, the last three questions with
+their answers, then the question.
+
+The design follows the append-only rule rather than the obvious alternative of one running
+summary rewritten each time:
+
+- A note is **appended** and never edited. Between two compactions consecutive questions
+  share their prompt up to the last line spoken, and a compaction costs one cache miss from
+  where the summarized block used to start — the same trade as the hint window's jump.
+  Rewriting a single summary would move every token after it on every compaction. Merging
+  notes does rewrite the prefix; with the defaults the first merge comes after about an
+  hour and a half of speech (estimate, from measured note sizes of 600 to 1,400
+  characters).
+- The notes budget stays below what 16k would hold because of prefill. With a cold cache
+  a question prefills everything, and the reference Mac does about 600 tokens a second:
+  notes at 20000 make the normal worst case ~7,500 tokens, about 12.5 s, inside the 15 s
+  first-token deadline. 30000 would be ~17 s. When the cache is warm (llama-server's
+  `--cache-ram`, on by default) the first token came in about 0.9 s. With an 8k context,
+  set `memory_notes_chars = 12000`.
+- A summary is given its block and nothing else. Giving it the previous note "for
+  continuity" made the 2B model copy that note instead of summarizing, and lose a whole
+  block of facts.
+- Summaries are written **in the background, never when a question is asked**, so a
+  question does not wait for one. They run only while no hint and no question is in
+  flight, and anything that needs the model cancels them; the block is cut again at the
+  next idle moment. The reference server runs one slot (`--parallel 1`), so a summary
+  running beside a hint would make the hint wait.
+- Every request — prefill, hint, question, summary — opens with the same system message,
+  so whichever ran last leaves the preamble in the cache for the next.
+- A summary that fails is retried every 30 seconds, and the console is told once
+  (`compact_failed`). Meanwhile questions see the literal part up to
+  `memory_literal_cap_chars` (16000), dropping its oldest lines and saying so in the
+  prompt and in the console. A question always works, even with less of the call.
+- The notes are written into the session recording, so an answer can be checked
+  afterwards against what the model was given.
+
+This is not retrieval: nothing is embedded or searched, and the notes are always in the
+prompt whole.
+
+!!! warning "Measured on synthetic text only"
+    `bench/results/2026-11-19-ask-eval.md`: on a synthetic 27-minute Spanish meeting, with
+    gemma-4-E2B on the reference Mac, questions with notes found 15 of 16 facts (twice)
+    against 9 for the hint window, with no invented answers, and a summary took 3 to 7 s.
+    **Merging loses facts**: under compaction pressure that stands in for a call well past
+    an hour, notes that had to merge did no better than the window (10 to 12 of 16); with
+    the room a 16k context gives, they kept 15 and 16 of 16 (with 0 and 1 merges). So calls
+    up to about an hour and a half are the supported case; past that, the oldest details
+    fade. Notes also confuse
+    who said what between the two people on the `them` lane. Not measured: real speech,
+    a real hour, other models.

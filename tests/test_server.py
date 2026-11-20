@@ -27,6 +27,7 @@ from core import protocol as p
 from core.llm.fake import CannedHintGenerator
 from core.server import Core, serve_core
 from core.session.history import HistoryStore, Line
+from core.session.memory import ConversationMemory
 from core.session.profiles import ProfileStore
 from core.stt.base import Segment
 from core.stt.fake import ScriptedRecognizer, ScriptedUtterance
@@ -1800,4 +1801,335 @@ class TestALongCall:
         sent = core.generator.contexts[-1].transcript
         assert 0 < len(sent) < 80
         assert sent[-1] == core.transcript[-1]
+        await console.close()
+
+
+# --------------------------------------------------------------------------- #
+# Questions typed into the console, and the memory behind them
+# --------------------------------------------------------------------------- #
+
+
+async def say(core: Core, *texts: str, lane: str = "far") -> None:
+    """Commit transcript lines as the recognizer would."""
+    for text in texts:
+        seq = len(core._finals) + 1
+        await core.emit_segment(
+            Segment(lane=lane, text=text, t=float(seq), final=True, dur=1.0, seq=seq)
+        )
+
+
+async def until(condition, timeout: float = 2.0) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not condition():
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError("condition not reached in time")
+        await asyncio.sleep(0.01)
+
+
+async def ask(console: websockets.ClientConnection, question: str) -> dict:
+    await console.send(json.dumps({"type": "ask.request", "question": question}))
+    return await drain(console, "ask.start")
+
+
+class TestQuestions:
+    async def test_an_answer_streams_and_completes(self, url: str, core: Core) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        start = await ask(console, "How much was phase one?")
+        # Echoed, so a second console shows the same thread.
+        assert start["question"] == "How much was phase one?"
+        delta = await drain(console, "ask.delta")
+        assert delta["ask_id"] == start["ask_id"]
+        end = await drain(console, "ask.end")
+        assert end["reason"] == "complete"
+        assert end["ttft_ms"] is not None
+        await console.close()
+
+    async def test_a_question_requires_a_live_session(self, url: str) -> None:
+        console = await open_console(url)
+        await console.send(json.dumps({"type": "ask.request", "question": "What?"}))
+        error = await drain(console, "error")
+        assert error["code"] == "bad_transition"
+        await console.close()
+
+    async def test_a_question_sees_the_conversation(self, url: str, core: Core) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, "Phase one is forty thousand.")
+        await ask(console, "How much?")
+        await drain(console, "ask.end")
+        context = core.generator.questions[-1]
+        assert context.transcript == ("them: Phase one is forty thousand.",)
+        assert context.question == "How much?"
+        assert context.language == "en"
+        await console.close()
+
+    async def test_a_follow_up_is_given_the_last_answer(
+        self, url: str, core: Core
+    ) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await ask(console, "How much was phase one?")
+        await drain(console, "ask.end")
+        await ask(console, "And phase two?")
+        await drain(console, "ask.end")
+        exchanges = core.generator.questions[-1].exchanges
+        assert exchanges == (("How much was phase one?", "They proposed 40k for phase one.\n"),)
+        await console.close()
+
+    async def test_no_speculative_hint_while_a_question_is_answered(
+        self, url: str, core: Core
+    ) -> None:
+        # The question wins: a speculative hint would take the model away from
+        # an answer the user asked for, to write one nobody asked for yet.
+        core.generator.chunk_delay_s = 0.3
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, "So what do you think?")
+        await ask(console, "What did they ask?")
+        await core.speculate()
+        assert core.state.active_hint is None
+        await console.close()
+
+    async def test_a_question_cancels_a_speculative_hint(
+        self, url: str, core: Core
+    ) -> None:
+        core.generator.chunk_delay_s = 0.3
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, "So what do you think?")
+        await core.start_hint("conversational", "speculative")
+        await drain(console, "hint.start")
+        await console.send(json.dumps({"type": "ask.request", "question": "What?"}))
+        end = await drain(console, "hint.end")
+        assert end["reason"] == "cancelled"
+        await drain(console, "ask.start")
+        await console.close()
+
+    async def test_a_question_does_not_cancel_a_hint_the_user_asked_for(
+        self, url: str, core: Core
+    ) -> None:
+        core.generator.chunk_delay_s = 0.05
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "hint.request", "mode": "conversational"}))
+        await drain(console, "hint.start")
+        await ask(console, "What?")
+        end = await drain(console, "hint.end")
+        assert end["reason"] == "complete"
+        await console.close()
+
+    async def test_the_hint_key_cancels_a_question_and_keeps_what_it_wrote(
+        self, url: str, core: Core, tmp_path: Path
+    ) -> None:
+        core.history = HistoryStore(tmp_path, enabled=True)
+        core.generator.chunk_delay_s = 0.2
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, "Phase one is forty thousand.")
+        await ask(console, "How much?")
+        await drain(console, "ask.delta")
+        await console.send(json.dumps({"type": "hint.request", "mode": "conversational"}))
+        end = await drain(console, "ask.end")
+        assert end["reason"] == "cancelled"
+        await drain(console, "hint.end")
+        await console.send(json.dumps({"type": "session.stop"}))
+        await await_phase(console, "configured")
+        questions = core.history.load(core.history.list_sessions()[0]["session_id"]).questions
+        assert [(q.reason, q.answer) for q in questions] == [("cancelled", "They proposed ")]
+        await console.close()
+
+    async def test_stopping_ends_the_question_exactly_once(
+        self, url: str, core: Core
+    ) -> None:
+        core.generator.chunk_delay_s = 0.3
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        start = await ask(console, "What?")
+        await console.send(json.dumps({"type": "session.stop"}))
+        ends = []
+        for _ in range(40):
+            event = await recv_json(console)
+            if event["type"] == "ask.end":
+                ends.append(event)
+            if event["type"] == "state" and event["session"] == "configured":
+                break
+        assert [e["ask_id"] for e in ends] == [start["ask_id"]]
+        assert core._ask_task is None
+        await console.close()
+
+    async def test_a_model_that_never_answers_ends_the_question(
+        self, url: str, core: Core
+    ) -> None:
+        core.generator.hang = True
+        core.ask_first_token_deadline_s = 0.2
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await ask(console, "What?")
+        end = await drain(console, "ask.end")
+        assert end["reason"] == "error"
+        error = await drain(console, "error")
+        assert error["code"] == "ask_failed"
+        assert "first token" in error["detail"]
+        await console.close()
+
+    async def test_a_reconnecting_console_gets_the_thread_back(
+        self, url: str, core: Core
+    ) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await ask(console, "How much?")
+        await drain(console, "ask.end")
+
+        again = await websockets.connect(f"{url}/console?token={TOKEN}")
+        start = await drain(again, "ask.start")
+        assert start["question"] == "How much?"
+        delta = await drain(again, "ask.delta")
+        assert delta["text"] == "They proposed 40k for phase one.\n"
+        assert (await drain(again, "ask.end"))["reason"] == "complete"
+        assert (await drain(again, "context"))["notes"] == 0
+        await again.close()
+        await console.close()
+
+    async def test_a_backend_that_cannot_answer_says_so(self, url: str, core: Core) -> None:
+        class HintsOnly:
+            async def prefill(self, preamble, language) -> None:
+                pass
+
+            async def stream(self, context):
+                yield "- hint\n"
+
+        core.generator = HintsOnly()
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "ask.request", "question": "What?"}))
+        error = await drain(console, "error")
+        assert error["code"] == "ask_unavailable"
+        await console.close()
+
+
+class TestCompaction:
+    """Summaries of the oldest part of a long call, written while the model is idle."""
+
+    @pytest.fixture(autouse=True)
+    def small_memory(self, core: Core) -> None:
+        # Four lines of ~40 characters cross the threshold; two make a block.
+        core.memory = ConversationMemory(
+            compact_chars=120, block_chars=80, notes_chars=0, literal_cap_chars=0
+        )
+
+    LINES = [f"Line {n:02d} of a long meeting about money." for n in range(8)]
+
+    async def test_a_long_call_is_summarized_and_questions_see_the_notes(
+        self, url: str, core: Core
+    ) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, *self.LINES)
+        await until(lambda: core._compact_task is None and core.memory.pending() is None)
+        assert core.memory.notes, "nothing was summarized"
+        await ask(console, "What was said first?")
+        await drain(console, "ask.end")
+        context = core.generator.questions[-1]
+        assert context.notes == tuple(n.text for n in core.memory.notes)
+        assert "Line 00" in core.generator.summaries[0].lines[0]
+        # The first line is in a note, not repeated word for word.
+        assert all("Line 00" not in line for line in context.transcript)
+        assert context.transcript[-1].endswith("Line 07 of a long meeting about money.")
+        await console.close()
+
+    async def test_the_console_is_told_how_much_is_summarized(
+        self, url: str, core: Core
+    ) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, *self.LINES)
+        for _ in range(80):
+            event = await recv_json(console)
+            if event["type"] == "context" and event["notes"] and not event["compacting"]:
+                break
+        else:
+            raise AssertionError("no context event with notes")
+        await console.close()
+
+    async def test_a_hint_takes_the_model_from_a_summary(
+        self, url: str, core: Core
+    ) -> None:
+        core.generator.summary_hang = True
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, *self.LINES)
+        await until(lambda: core._compact_task is not None)
+        running = core._compact_task
+        await console.send(json.dumps({"type": "hint.request", "mode": "conversational"}))
+        end = await drain(console, "hint.end")
+        assert end["reason"] == "complete"
+        assert running.cancelled()
+        # Tried again once the model was free, and the cache was never re-prefilled.
+        await until(lambda: len(core.generator.summaries) >= 2)
+        assert core.generator.prefill_count == 1
+        await console.close()
+
+    async def test_no_summary_runs_while_a_question_is_answered(
+        self, url: str, core: Core
+    ) -> None:
+        core.generator.chunk_delay_s = 0.2
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await ask(console, "What?")
+        await say(core, *self.LINES)
+        assert core._compact_task is None
+        await drain(console, "ask.end")
+        await until(lambda: core._compact_task is not None or core.memory.notes)
+        await console.close()
+
+    async def test_a_failing_summarizer_is_reported_once_and_retried_later(
+        self, url: str, core: Core
+    ) -> None:
+        now = [1000.0]
+        core.clock = lambda: now[0]
+        core.generator.summary_fail = True
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, *self.LINES[:5])
+        error = await drain(console, "error")
+        assert error["code"] == "compact_failed"
+        tried = len(core.generator.summaries)
+        await say(core, *self.LINES[5:])
+        await asyncio.sleep(0.05)
+        # Not asked again on every line while it is failing.
+        assert len(core.generator.summaries) == tried
+        core.generator.summary_fail = False
+        now[0] += core.compact_retry_s + 1
+        await say(core, "One more line.")
+        await until(lambda: core.memory.notes)
+        await console.close()
+
+    async def test_notes_reach_the_recording(
+        self, url: str, core: Core, tmp_path: Path
+    ) -> None:
+        core.history = HistoryStore(tmp_path, enabled=True)
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, *self.LINES)
+        await until(lambda: core._compact_task is None and core.memory.notes)
+        notes = [n.text for n in core.memory.notes]
+        await console.send(json.dumps({"type": "session.stop"}))
+        await await_phase(console, "configured")
+        recording = core.history.load(core.history.list_sessions()[0]["session_id"])
+        assert [n.text for n in recording.notes] == notes
+        await console.close()
+
+    async def test_a_new_session_starts_with_no_memory(
+        self, url: str, core: Core
+    ) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, *self.LINES)
+        await until(lambda: core.memory.notes)
+        await console.send(json.dumps({"type": "session.stop"}))
+        await await_phase(console, "configured")
+        await console.send(json.dumps({"type": "session.start"}))
+        await await_phase(console, "live")
+        assert core.memory.notes == [] and core.memory.lines == []
         await console.close()

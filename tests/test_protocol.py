@@ -375,3 +375,65 @@ class TestProfileListing:
     def test_the_request_takes_no_arguments(self) -> None:
         with pytest.raises(p.MalformedMessage, match="unknown field"):
             p.parse_console_command('{"type":"profiles.request","language":"en"}')
+
+
+class TestQuestions:
+    def test_a_question_parses_trimmed(self) -> None:
+        command = p.parse_console_command(
+            '{"type":"ask.request","question":"  How much was phase one?  "}'
+        )
+        assert command == p.AskRequest(question="How much was phase one?")
+
+    @pytest.mark.parametrize("question", ["", "   ", "\n\t"])
+    def test_a_blank_question_is_refused(self, question: str) -> None:
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command(
+                json.dumps({"type": "ask.request", "question": question})
+            )
+
+    def test_a_question_has_a_length_limit(self) -> None:
+        # A paste of a whole document would push the conversation itself out
+        # of the model's context.
+        p.parse_console_command(
+            json.dumps({"type": "ask.request", "question": "x" * p.MAX_QUESTION_CHARS})
+        )
+        with pytest.raises(p.MalformedMessage, match="at most"):
+            p.parse_console_command(
+                json.dumps(
+                    {"type": "ask.request", "question": "x" * (p.MAX_QUESTION_CHARS + 1)}
+                )
+            )
+
+    def test_unknown_fields_are_refused(self) -> None:
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command('{"type":"ask.request","question":"q","mode":"x"}')
+
+    def test_cancel_needs_an_id(self) -> None:
+        assert p.parse_console_command('{"type":"ask.cancel","ask_id":"q-2"}') == (
+            p.AskCancel(ask_id="q-2")
+        )
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command('{"type":"ask.cancel","ask_id":""}')
+
+    def test_the_events(self) -> None:
+        assert json.loads(p.ask_start("q-1", "What?")) == {
+            "type": "ask.start", "ask_id": "q-1", "question": "What?"
+        }
+        assert json.loads(p.ask_delta("q-1", "40k")) == {
+            "type": "ask.delta", "ask_id": "q-1", "text": "40k"
+        }
+        end = json.loads(p.ask_end("q-1", "complete", tokens=5, ttft_ms=900))
+        assert end == {
+            "type": "ask.end", "ask_id": "q-1", "reason": "complete",
+            "tokens": 5, "ttft_ms": 900,
+        }
+        with pytest.raises(p.MalformedMessage):
+            p.ask_end("q-1", "abandoned")  # type: ignore[arg-type]
+
+    def test_the_context_event(self) -> None:
+        assert json.loads(p.context(3, 40, compacting=True, omitted=False)) == {
+            "type": "context", "notes": 3, "literal_lines": 40,
+            "compacting": True, "omitted": False,
+        }
+        with pytest.raises(p.MalformedMessage):
+            p.context(-1, 0, compacting=False, omitted=False)

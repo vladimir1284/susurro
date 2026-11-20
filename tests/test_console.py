@@ -939,3 +939,143 @@ class TestModelStatusIndicator:
         page.locator("#start").click()
         expect(page.locator("#session-pill")).to_have_text("live")
         expect(page.locator("#model-pill")).to_be_hidden()
+
+
+class TestQuestionViewModel:
+    """The question thread in ``console/state.js``."""
+
+    @pytest.fixture
+    def run_js(self, page: Page, live_console):
+        url, _ = live_console
+        page.goto(url)
+
+        def run(body: str, events: list[dict]):
+            return page.evaluate(
+                """async ([body, events]) => {
+                    const m = await import('./state.js');
+                    let state = m.initial();
+                    for (const event of events) state = m.apply(state, event);
+                    return new Function('state', 'm', body)(state, m);
+                }""",
+                [body, events],
+            )
+
+        return run
+
+    START = {"type": "ask.start", "ask_id": "q-1", "question": "How much?"}
+
+    def test_an_answer_accumulates_under_its_question(self, run_js) -> None:
+        asks = run_js("return state.asks", [
+            self.START,
+            {"type": "ask.delta", "ask_id": "q-1", "text": "40k "},
+            {"type": "ask.delta", "ask_id": "q-1", "text": "for phase one."},
+            {"type": "ask.end", "ask_id": "q-1", "reason": "complete", "ttft_ms": 800},
+        ])
+        assert asks == [{
+            "id": "q-1", "question": "How much?", "text": "40k for phase one.",
+            "done": True, "reason": "complete", "failed": False, "cancelled": False,
+            "ttft_ms": 800,
+        }]
+
+    def test_a_cancelled_answer_stays_with_what_it_wrote(self, run_js) -> None:
+        # Not like a hint, which vanishes: this one was asked for on purpose.
+        asks = run_js("return state.asks", [
+            self.START,
+            {"type": "ask.delta", "ask_id": "q-1", "text": "40k"},
+            {"type": "ask.end", "ask_id": "q-1", "reason": "cancelled"},
+        ])
+        assert asks[0]["text"] == "40k" and asks[0]["cancelled"] is True
+
+    def test_a_replayed_thread_is_not_doubled(self, run_js) -> None:
+        # A reconnecting console is sent every question again.
+        asks = run_js("return state.asks", [
+            self.START,
+            {"type": "ask.delta", "ask_id": "q-1", "text": "40k"},
+            self.START,
+            {"type": "ask.delta", "ask_id": "q-1", "text": "40k"},
+        ])
+        assert len(asks) == 1 and asks[0]["text"] == "40k"
+
+    def test_a_delta_for_an_unknown_question_is_ignored(self, run_js) -> None:
+        assert run_js("return state.asks", [
+            {"type": "ask.delta", "ask_id": "q-9", "text": "x"},
+        ]) == []
+
+    def test_the_pending_question_is_the_unfinished_last_one(self, run_js) -> None:
+        assert run_js("return m.pendingAsk(state)?.id ?? null", [self.START]) == "q-1"
+        assert run_js("return m.pendingAsk(state)", [
+            self.START, {"type": "ask.end", "ask_id": "q-1", "reason": "complete"},
+        ]) is None
+
+    def test_leaving_live_clears_the_thread(self, run_js) -> None:
+        state = run_js("return [state.asks, state.context]", [
+            self.START,
+            {"type": "context", "notes": 2, "literal_lines": 9,
+             "compacting": False, "omitted": False},
+            {"type": "state", "session": "configured", "stt": "ready",
+             "llm": "ready", "lanes": {"mic": "down", "far": "down"}},
+        ])
+        assert state == [[], None]
+
+    def test_the_context_report_is_kept(self, run_js) -> None:
+        assert run_js("return state.context", [
+            {"type": "context", "notes": 2, "literal_lines": 9,
+             "compacting": True, "omitted": False},
+        ]) == {"notes": 2, "literalLines": 9, "compacting": True, "omitted": False}
+
+
+class TestQuestionPage:
+    def go_live(self, page: Page, url: str) -> None:
+        page.goto(f"{url}/?token={TOKEN}&profile=en-technical-backend&mode=conversational")
+        expect(page.locator("#start")).to_be_enabled()
+        page.locator("#start").click()
+        expect(page.locator("#session-pill")).to_have_text("live")
+
+    def test_the_box_is_usable_only_while_live(self, page: Page, live_console) -> None:
+        url, _ = live_console
+        page.goto(f"{url}/?token={TOKEN}&profile=en-technical-backend")
+        expect(page.locator("#start")).to_be_enabled()
+        expect(page.locator("#ask-input")).to_be_disabled()
+        page.locator("#start").click()
+        expect(page.locator("#ask-input")).to_be_enabled()
+        page.locator("#stop").click()
+        expect(page.locator("#ask-input")).to_be_disabled()
+
+    def test_a_question_is_answered_in_the_thread(self, page: Page, live_console) -> None:
+        url, _ = live_console
+        self.go_live(page, url)
+        page.locator("#ask-input").fill("How much was phase one?")
+        page.locator("#ask-input").press("Enter")
+        expect(page.locator("#ask-thread .q")).to_have_text("How much was phase one?")
+        expect(page.locator("#ask-thread .a")).to_have_text("They proposed 40k for phase one.")
+        expect(page.locator("#ask-input")).to_have_value("")
+        # The answer is not the hint: the hint panel is left alone.
+        expect(page.locator("#hint-body")).to_have_text("")
+
+    def test_space_typed_in_the_box_is_text_not_a_hint(
+        self, page: Page, live_console
+    ) -> None:
+        url, core = live_console
+        self.go_live(page, url)
+        page.locator("#ask-input").type("how much")
+        expect(page.locator("#ask-input")).to_have_value("how much")
+        assert core.state.active_hint is None and core.generator.contexts == []
+
+    def test_escape_gives_space_back_to_the_hint(self, page: Page, live_console) -> None:
+        url, _ = live_console
+        self.go_live(page, url)
+        page.locator("#ask-input").focus()
+        page.locator("#ask-input").press("Escape")
+        page.keyboard.press("Space")
+        expect(page.locator("#hint-body")).to_contain_text("Migration rollback")
+
+    def test_a_slow_answer_can_be_cancelled(self, page: Page, live_console) -> None:
+        url, core = live_console
+        core.generator.chunk_delay_s = 0.5
+        self.go_live(page, url)
+        page.locator("#ask-input").fill("What?")
+        page.locator("#ask-button").click()
+        expect(page.locator("#ask-cancel")).to_be_visible()
+        page.locator("#ask-cancel").click()
+        expect(page.locator("#ask-thread .meta")).to_contain_text("cancelled")
+        expect(page.locator("#ask-cancel")).to_be_hidden()

@@ -28,7 +28,7 @@ Before anything else: an idle Mac mini sleeps and wakes about once a minute and 
 ## 1. llama.cpp
 
 ```bash
-llama-server -m /path/to/model.gguf -c 8192 --port 8080 --reasoning off
+llama-server -m /path/to/model.gguf -c 16384 --port 8080 --reasoning off
 ```
 
 Wait for `server is listening`, then, from the repository:

@@ -72,6 +72,10 @@ Bidirectional JSON. No binary frames.
 {"type":"hint.delta","hint_id":"h-93","text":"- Migration rollback, Q2\n"}
 {"type":"hint.end","hint_id":"h-93","reason":"complete","tokens":38,"ttft_ms":780}
 {"type":"hint.end","hint_id":"h-93","reason":"cancelled"}
+{"type":"ask.start","ask_id":"q-4","question":"What did they say the budget was?"}
+{"type":"ask.delta","ask_id":"q-4","text":"40k for phase one, "}
+{"type":"ask.end","ask_id":"q-4","reason":"complete","tokens":27,"ttft_ms":1400}
+{"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
 {"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational"}]}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
@@ -95,11 +99,48 @@ against the one-second budget — they exist to catch a stuck model, not to enfo
 A suggestion arriving after them is not late, it is noise, and a console left saying
 "writing…" for the rest of a call is worse than one that says it failed.
 
+### Questions
+
+A question typed into the console (`ask.request`) is answered about the conversation so
+far, in a thread separate from hints. The core echoes the question in `ask.start`, so every
+console shows the same thread, then streams the answer as `ask.delta` and ends it with
+`ask.end`. The reasons are a hint's, but a cancelled answer stays on screen as far as it
+got: it was asked for on purpose. One answer is written at a time; a new question
+supersedes the one in flight.
+
+The model has one cache slot, so questions, hints and summaries take turns:
+
+- A question cancels a **speculative** hint in flight, and no speculative hint starts while
+  an answer is being written. A hint the user asked for is not cancelled: it finishes, and
+  the question waits behind it at the model server.
+- `hint.request` cancels a question in flight. Pressing the hint key means the conversation
+  needs the model now.
+- Summaries run only while nothing else does, and anything else cancels them.
+
+An answer has two deadlines, looser than a hint's: fifteen seconds to the first token,
+sixty in all. Neither is measured; they exist so the console is never left saying
+"writing…".
+
+A question is given the profile, then **notes** summarizing the oldest part of the call,
+then every line since, word for word, then the last three questions with their answers, so
+a follow-up has something to follow. The notes are written in the background as the call
+grows, while the model is otherwise idle (see
+[Inference](inference.md#questions-and-long-calls)). `context` reports where that stands:
+how many notes there are, how many lines are carried literally, whether a summary is being
+written, and `omitted: true` when summarizing has fallen so far behind that the oldest
+unsummarized lines are being left out of questions. The console shows it, because an
+answer drawn from a summary is less reliable than one drawn from the words, and the reader
+should know which they are getting.
+
+A question is at most 2000 characters, and blank ones are refused.
+
 ### Console to core
 
 ```json
 {"type":"hint.request","mode":"conversational"}
 {"type":"hint.cancel","hint_id":"h-93"}
+{"type":"ask.request","question":"What did they say the budget was?"}
+{"type":"ask.cancel","ask_id":"q-4"}
 {"type":"session.config","profile_id":"backend-role-acme","language":"en","mode":"conversational"}
 {"type":"session.start"}
 {"type":"session.stop"}
@@ -120,7 +161,9 @@ when it is happening — a tool that quietly records conversations is not one an
 trust.
 
 A recorded session is one JSON file holding the profile it used, when it ran, the committed
-transcript and the hints with their metrics. `session.export` renders Markdown from it on
+transcript, the hints with their metrics, the questions with their answers, and the notes
+the assistant summarized the call into, so an answer can be checked afterwards against what
+the model was actually given. `session.export` renders Markdown from it on
 demand rather than storing a second copy, and `session.delete` removes it: deleting has to
 be as easy as recording. An empty session is not written at all, so an accidental start
 does not bury the ones that matter.
@@ -165,7 +208,8 @@ console with an empty picker.
 
 A console that connects while a session is live is also sent that session so far: every
 `transcript.final` in order, then, if a hint is being written, its `hint.start` and one
-`hint.delta` carrying the text written up to now. A phone whose screen locked mid-call
+`hint.delta` carrying the text written up to now, then every question of the session with
+its answer so far, and a `context` report. A phone whose screen locked mid-call
 comes back with the conversation instead of a blank page. Partials are not replayed. An
 event broadcast in the instant between connecting and the replay can arrive twice.
 
@@ -193,6 +237,9 @@ the suite.
 | `stt_failed` | A recognition pass raised, or the speech backend would not warm up at `session.start` (the session then stays `configured`). A failed pass leaves the lane up: a transcription hiccup must not become a dead microphone for the rest of a call. |
 | `history_failed` | Recording is disabled, or a recorded session is missing or unreadable. |
 | `hint_failed` | Generation raised. The matching `hint.end` carries `reason: "error"`. |
+| `ask_failed` | Answering a question raised, missed a deadline, or produced nothing. The matching `ask.end` carries `reason: "error"`. |
+| `ask_unavailable` | The configured model backend cannot answer questions. Both shipped backends can. |
+| `compact_failed` | Summarizing the earlier conversation failed. Sent once until a summary succeeds; it is retried every 30 seconds meanwhile. Questions still work, with less of the call. |
 | `protocol_error` | Base code; not emitted directly. |
 
 ## Profiles

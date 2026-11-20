@@ -12,11 +12,17 @@ import json
 import httpx
 import pytest
 
-from core.llm.base import HintContext
+from core.llm.base import AskContext, HintContext, SummaryRequest
 from core.llm.openai_compat import (
+    ANSWER_MAX_TOKENS,
     MAX_TOKENS,
+    SUMMARY_MAX_TOKENS,
+    SUMMARY_TEMPERATURE,
     OpenAICompatGenerator,
+    ask_body,
     parse_sse_chunk,
+    summary_body,
+    system_message,
     system_prompt,
 )
 
@@ -339,3 +345,103 @@ class TestRequests:
         chunks = [chunk async for chunk in generator.stream(context)]
         await generator.aclose()
         assert chunks == ["partial"]
+
+
+class TestQuestionsAndSummaries:
+    """The assistant's two requests. Both open with the hint's system message,
+    so a model server with one cache slot keeps the prefilled preamble whatever
+    ran last; only what follows it differs."""
+
+    async def sent(self, call) -> dict:
+        seen: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, content=sse("- 40k\n"))
+
+        generator = generator_with(handler)
+        generator.preamble = PREAMBLE
+        chunks = [chunk async for chunk in call(generator)]
+        await generator.aclose()
+        assert chunks == ["- 40k\n"]
+        return seen[0]
+
+    @pytest.mark.parametrize("language", ["en", "es"])
+    async def test_both_share_the_prefilled_system_message(self, language: str) -> None:
+        question = await self.sent(
+            lambda g: g.answer(AskContext(language=language, question="q"))
+        )
+        summary = await self.sent(
+            lambda g: g.summarize(
+                SummaryRequest(language=language, kind="block", lines=("them: a",))
+            )
+        )
+        system = system_message(language, PREAMBLE)
+        assert question["messages"][0] == system
+        assert summary["messages"][0] == system
+        assert question["stream"] is True and summary["stream"] is True
+
+    async def test_budgets(self) -> None:
+        question = await self.sent(
+            lambda g: g.answer(AskContext(language="en", question="q"))
+        )
+        summary = await self.sent(
+            lambda g: g.summarize(SummaryRequest(language="en", kind="merge", notes=("a",)))
+        )
+        assert question["max_tokens"] == ANSWER_MAX_TOKENS
+        assert summary["max_tokens"] == SUMMARY_MAX_TOKENS
+        assert summary["temperature"] == SUMMARY_TEMPERATURE
+
+    def test_a_question_reads_notes_then_transcript_then_the_question(self) -> None:
+        body = ask_body(
+            AskContext(
+                language="en",
+                question="How much?",
+                notes=("- budget discussed",),
+                transcript=("them: forty thousand",),
+                exchanges=(("Who?", "Ana."),),
+            )
+        )
+        order = ["- budget discussed", "them: forty thousand", "Q: Who?\nA: Ana.",
+                 "Question: How much?"]
+        positions = [body.index(part) for part in order]
+        assert positions == sorted(positions)
+        # The question is last: everything before it is a prefix the next
+        # question shares, until the next line is spoken.
+        assert body.endswith("Question: How much?")
+
+    def test_a_later_line_extends_the_earlier_question_s_prefix(self) -> None:
+        before = ask_body(AskContext(language="en", question="q",
+                                     notes=("n",), transcript=("them: a",)))
+        after = ask_body(AskContext(language="en", question="q",
+                                    notes=("n",), transcript=("them: a", "me: b")))
+        cut = before.index("them: a") + len("them: a")
+        assert after[:cut] == before[:cut]
+
+    def test_missing_lines_are_admitted(self) -> None:
+        body = ask_body(AskContext(language="es", question="q", omitted=True,
+                                   transcript=("them: a",)))
+        assert "Falta una parte" in body
+
+    def test_no_notes_no_heading(self) -> None:
+        body = ask_body(AskContext(language="en", question="q", transcript=("them: a",)))
+        assert "Notes on" not in body and "Earlier questions" not in body
+
+    def test_spanish_is_spanish(self) -> None:
+        body = ask_body(AskContext(language="es", question="¿Cuánto?"))
+        assert "Pregunta: ¿Cuánto?" in body and "Transcripción" in body
+        block = summary_body(SummaryRequest(language="es", kind="block", lines=("them: a",)))
+        assert "Fragmento" in block and "No añadas nada" in block
+
+    def test_a_block_summary_is_only_the_block_and_the_instruction(self) -> None:
+        # No earlier note "for context": a 2B model copied it instead of
+        # summarizing (bench/ask_eval.py).
+        body = summary_body(SummaryRequest(language="en", kind="block",
+                                           lines=("them: a",)))
+        assert body.startswith("Transcript excerpt:\nthem: a\n\n")
+        assert "Earlier note" not in body
+
+    def test_a_merge_lists_every_note(self) -> None:
+        body = summary_body(SummaryRequest(language="en", kind="merge",
+                                           notes=("- one", "- two")))
+        assert "- one" in body and "- two" in body and "Merge" in body
