@@ -69,7 +69,7 @@ two code paths. Start one, measure it, then start the other and measure again:
 
 ```bash
 # llama.cpp
-llama-server -m model.gguf -c 8192 --port 8080
+llama-server -m model.gguf -c 8192 --port 8080 --reasoning off
 
 # or MLX
 mlx_lm.server --model <repo> --port 8080

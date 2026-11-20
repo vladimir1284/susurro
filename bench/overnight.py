@@ -58,7 +58,7 @@ CLIP = str(MAIN / "sessions/clip_far_12s.wav")
 SCRIPT = "bench/fixtures/call_script_es.json"
 LLAMA_FLAGS = (
     "--gpu-layers 99 --flash-attn on --ctx-size 8192 --cache-type-k q8_0 "
-    "--cache-type-v q8_0 --threads 4 --parallel 1 --jinja --host 127.0.0.1"
+    "--cache-type-v q8_0 --threads 4 --parallel 1 --jinja --reasoning off --host 127.0.0.1"
 )
 #: Worst-case seconds each step needs; a step is not started if the deadline is
 #: closer than this.
