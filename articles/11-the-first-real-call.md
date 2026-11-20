@@ -54,6 +54,14 @@ was proved against that recording.
   answer is headphones; I did not ship a rule I couldn't test in the dangerous case, me talking
   over him.
 
+  *Update: later that day I did ship one, after building that test. The far lane is a clean copy
+  of what the speakers play, so while it is loud, a mic frame that is not at least twice as loud
+  is treated as the loudspeaker and silenced. On the recording, 3 of 11 mic lines had not been
+  mine; with the rule, every line I spoke was kept. The dangerous case is what I feared: on a
+  synthetic mix of me talking over him, it kept 95 % of my frames at half my usual level and
+  57 % at a fifth. A quiet voice over the other person can lose words, it can be switched off,
+  and headphones are still the honest answer.*
+
 ## What the speed numbers said
 
 After the fixes, replayed at real time, finals arrived 1.2 seconds late on average and 2.6 at worst,
