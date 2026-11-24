@@ -176,6 +176,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="permit binding 0.0.0.0; refused otherwise",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="check that every model server and dependency the configuration "
+        "names is there, then exit (non-zero if something is missing)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     return parser
 
@@ -199,6 +205,14 @@ def main(argv: list[str] | None = None) -> int:
 
     config = load_config(args.config)
     settings = resolve(args, config)
+
+    if args.check:
+        from core.check import report, run_checks
+
+        # One line per check is the report; a request log under each is noise.
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        results = run_checks(config, settings, allow_public_bind=args.allow_public_bind)
+        return report(results)
 
     if settings["host"] in ("0.0.0.0", "::") and not args.allow_public_bind:
         print(
