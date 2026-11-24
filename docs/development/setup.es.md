@@ -127,7 +127,10 @@ El cliente reconecta cuando se cae un carril: un reinicio del núcleo o un corte
 deben terminar una sesión, y nadie mira la terminal de captura durante una reunión, así que
 un cliente que sale en silencio parece exactamente uno que funciona. Un carril rechazado o
 un token incorrecto **no** se reintentan: eso es un error de configuración, y reintentar
-enterraría el mensaje que lo dice. `--no-reconnect` lo desactiva.
+enterraría el mensaje que lo dice. Un dispositivo que termina o falla (unos auriculares
+Bluetooth que se caen, el servidor de audio que se reinicia) se reabre con el mismo nombre,
+con un aviso en cada intento y una espera creciente; un archivo reproducido que termina sigue
+terminando su carril. `--no-reconnect` lo desactiva todo.
 
 Cuando el enlace no da abasto, se descarta la trama encolada más vieja en lugar de bloquear
 el hilo de captura. El dispositivo sigue produciendo igual, así que atascarse pierde el

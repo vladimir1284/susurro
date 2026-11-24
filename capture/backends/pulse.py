@@ -47,6 +47,9 @@ SILENCE = bytes(FRAME_BYTES)
 
 
 class PulseSource:
+    #: A device: ending is a failure to recover from, not the end of the lane.
+    live = True
+
     def __init__(self, source: str, *, label: str = ""):
         if shutil.which("parec") is None:
             raise SourceError(

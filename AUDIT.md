@@ -452,6 +452,7 @@ messages carry the detail.
   **Find my microphone** (a 3 s speech probe), and the choice remembered across restarts.
   Checked on this machine's PulseAudio with the fifine: listing and bars work. **Not checked
   with real audio:** far `auto` during a Meet call, and a Bluetooth headset dropping
-  mid-call. The same silent lane death is still open in `capture/client.py`, the
-  `susurro-capture` path. Why the CSCTEK input gave exact zeros on 11-23 and signal on
+  mid-call. The same silent lane death in `susurro-capture` is fixed on branch
+  `fix/capture-lane-death` (a device that ends or fails is reopened with a warning; an
+  exception in the source no longer hangs the lane). Why the CSCTEK input gave exact zeros on 11-23 and signal on
   11-24 is unknown.

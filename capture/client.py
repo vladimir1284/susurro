@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 
 import websockets
 
-from capture.backends.base import AudioSource
+from capture.backends.base import AudioSource, SourceError
 from capture.codec import OpusEncoder
 from core import protocol as p
 
@@ -39,6 +39,10 @@ QUEUE_FRAMES = 50
 #: at the terminal during a meeting.
 RECONNECT_DELAY_S = 1.0
 RECONNECT_MAX_S = 15.0
+
+#: Frames a reopened device must deliver before its retry delay resets: 1 s.
+#: One that opens, says a little and ends again keeps backing off.
+HEALTHY_FRAMES = 50
 
 
 class CaptureError(Exception):
@@ -88,10 +92,12 @@ async def stream_lane(
         # The source is a blocking iterator by design -- device backends read
         # from a pipe or a device. Pulling it on a worker thread keeps the event
         # loop free to flush the socket.
-        queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=QUEUE_FRAMES)
+        queue: asyncio.Queue[bytes | BaseException | None] = asyncio.Queue(
+            maxsize=QUEUE_FRAMES
+        )
         loop = asyncio.get_running_loop()
 
-        def offer(frame: bytes | None) -> None:
+        def offer(frame: bytes | BaseException | None) -> None:
             """Hand a frame to the loop, dropping the oldest if the link lags.
 
             Blocking here would be worse than dropping. The device keeps
@@ -109,9 +115,15 @@ async def stream_lane(
                 queue.put_nowait(frame)
 
         def pump(frames: Iterator[bytes]) -> None:
-            for frame in frames:
-                loop.call_soon_threadsafe(offer, frame)
-            loop.call_soon_threadsafe(offer, None)
+            # The end, or what ended it, always reaches the loop: an exception
+            # left in this thread kept the lane waiting on the queue for ever.
+            try:
+                for frame in frames:
+                    loop.call_soon_threadsafe(offer, frame)
+            except BaseException as exc:  # noqa: BLE001 - handed to the loop
+                loop.call_soon_threadsafe(offer, exc)
+            else:
+                loop.call_soon_threadsafe(offer, None)
 
         reader = asyncio.create_task(asyncio.to_thread(pump, source.frames()))
         try:
@@ -119,6 +131,8 @@ async def stream_lane(
                 pcm = await queue.get()
                 if pcm is None:
                     break
+                if isinstance(pcm, BaseException):
+                    raise pcm
                 packet = encoder.encode(pcm)
                 frame = p.AudioFrame(
                     timestamp_us=time.monotonic_ns() // 1000, payload=packet
@@ -146,7 +160,7 @@ async def stream_lane_forever(
     client_name: str = CLIENT_NAME,
     max_attempts: int | None = None,
 ) -> int:
-    """Keep a lane open across disconnections.
+    """Keep a lane open across disconnections, and across a device going away.
 
     A core restart or a dropped Wi-Fi link should not end a session. Nobody
     watches the capture terminal during a meeting, so a client that exits
@@ -156,9 +170,15 @@ async def stream_lane_forever(
     is a configuration mistake, and retrying it forever would bury the message
     that says so. The one refusal that is retried is a busy lane *after* this
     client has held it: that is its own dead connection, not someone else's.
+
+    A live device (a source with ``live`` set) that ends or fails is reopened
+    too, with a warning each time: on 2026-11-23 a Bluetooth headset dropped,
+    parec ended, and the far lane stayed dead for eight minutes with nothing
+    said anywhere. A file that ends is the end of the lane.
     """
     total = 0
     delay = RECONNECT_DELAY_S
+    device_delay = RECONNECT_DELAY_S
     attempts = 0
     opened = False
 
@@ -169,12 +189,22 @@ async def stream_lane_forever(
 
     while True:
         attempts += 1
+        source = source_factory()
+        live = bool(getattr(source, "live", False))
         try:
-            total += await stream_lane(
-                core_url, token, session_id, lane, source_factory(),
+            sent = await stream_lane(
+                core_url, token, session_id, lane, source,
                 client_name=client_name, on_open=was_opened,
             )
-            return total
+            total += sent
+            if not live:
+                return total
+            problem: str | SourceError = "ended"
+        except SourceError as exc:
+            if not live:
+                raise
+            sent = 0
+            problem = exc
         except LaneBusy as exc:
             if not opened or (max_attempts is not None and attempts >= max_attempts):
                 raise
@@ -184,6 +214,7 @@ async def stream_lane_forever(
             )
             await asyncio.sleep(delay)
             delay = min(delay * 2, RECONNECT_MAX_S)
+            continue
         except (OSError, websockets.exceptions.WebSocketException) as exc:
             if max_attempts is not None and attempts >= max_attempts:
                 raise
@@ -192,6 +223,22 @@ async def stream_lane_forever(
             )
             await asyncio.sleep(delay)
             delay = min(delay * 2, RECONNECT_MAX_S)
+            continue
+        # The device ended or failed. Same name again: a headset that comes
+        # back, or an audio server that restarted, answers to it.
+        if sent >= HEALTHY_FRAMES:
+            device_delay = RECONNECT_DELAY_S
+        if max_attempts is not None and attempts >= max_attempts:
+            if isinstance(problem, SourceError):
+                raise problem
+            raise CaptureError(f"lane {lane}: {source.description} kept ending")
+        log.warning(
+            "lane %s: %s %s; reopening in %.0fs",
+            lane, source.description,
+            "ended" if problem == "ended" else f"failed ({problem})", device_delay,
+        )
+        await asyncio.sleep(device_delay)
+        device_delay = min(device_delay * 2, RECONNECT_MAX_S)
 
 
 def _is_lane_busy(reply: str | bytes) -> bool:

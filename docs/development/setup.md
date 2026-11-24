@@ -124,7 +124,9 @@ The client reconnects when a lane drops — a core restart or a Wi-Fi blip shoul
 session, and nobody watches the capture terminal during a meeting, so a client that exits
 quietly looks exactly like one that is working. A refused lane or a bad token is **not**
 retried: that is a configuration mistake, and retrying would bury the message saying so.
-`--no-reconnect` turns it off.
+A device that ends or fails (a Bluetooth headset dropping, the audio server restarting) is
+reopened by the same name, with a warning on every attempt and a growing delay; a replayed
+file that ends still ends its lane. `--no-reconnect` turns all of it off.
 
 When the link cannot keep up, the oldest queued frame is dropped rather than blocking the
 capture thread. The device keeps producing regardless, so stalling loses the same audio

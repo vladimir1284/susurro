@@ -34,6 +34,9 @@ from core.protocol import SAMPLE_RATE
 
 
 class PipeWireSource:
+    #: A device: ending is a failure to recover from, not the end of the lane.
+    live = True
+
     def __init__(self, target: str, *, label: str = ""):
         if shutil.which("pw-cat") is None:
             raise SourceError(

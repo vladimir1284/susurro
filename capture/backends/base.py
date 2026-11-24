@@ -33,3 +33,8 @@ class AudioSource(Protocol):
         ...
 
     def close(self) -> None: ...
+
+
+# A source may set ``live = True``: a device, whose end means it went away and
+# should be reopened (``capture.client.stream_lane_forever``). Without it a
+# source that ends, a file, ends its lane.

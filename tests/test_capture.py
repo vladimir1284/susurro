@@ -368,6 +368,76 @@ class TestWhenTheLinkIsUnreliable:
         assert len(list(second.frames())) == 10
 
 
+class LiveFake:
+    """A device source: ``frames`` real frames, then it ends or raises.
+
+    What parec did on 2026-11-23 when the Bluetooth headset dropped: it ended,
+    and the far lane stayed dead for eight minutes with nothing in any log.
+    """
+
+    live = True
+    description = "fake device"
+
+    def __init__(self, frames: int, *, then: str) -> None:
+        self._frames = frames
+        self._then = then
+
+    def frames(self):
+        for _ in range(self._frames):
+            yield tone(1)
+        if self._then == "raise":
+            raise SourceError("parec exited 1: Connection failure: Connection terminated")
+
+    def close(self) -> None:
+        pass
+
+
+class TestADeviceThatGoesAway:
+    async def test_a_source_that_raises_is_an_error_not_a_hang(self, url: str) -> None:
+        # The exception stayed in the reader thread and the lane waited on
+        # its queue for ever.
+        with pytest.raises(SourceError, match="Connection failure"):
+            await asyncio.wait_for(
+                stream_lane(url, TOKEN, "s-1", "mic", LiveFake(3, then="raise")), 3
+            )
+
+    @pytest.mark.parametrize("then", ["end", "raise"])
+    async def test_a_device_that_goes_away_is_reopened_and_said_so(
+        self, url: str, then: str, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from capture import client as client_module
+
+        monkeypatch.setattr(client_module, "RECONNECT_DELAY_S", 0.01)
+        opened: list[int] = []
+
+        def factory() -> LiveFake:
+            opened.append(1)
+            return LiveFake(3, then=then)
+
+        with pytest.raises((SourceError, CaptureError)):
+            await asyncio.wait_for(
+                stream_lane_forever(url, TOKEN, "s-1", "far", factory, max_attempts=3), 5
+            )
+        assert len(opened) == 3
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert any("far" in r.getMessage() and "reopening" in r.getMessage() for r in warnings)
+
+    def test_device_backends_are_live_and_files_are_not(self) -> None:
+        # Without the flag the reopening above never applies to a real device.
+        from capture.backends.pipewire import PipeWireSource
+        from capture.backends.pulse import PulseSource
+
+        assert PulseSource.live and PipeWireSource.live
+        assert not getattr(WavSource, "live", False)
+
+    async def test_a_file_that_ends_still_ends_the_lane(self, url: str, wav: Path) -> None:
+        sent = await stream_lane_forever(
+            url, TOKEN, "s-1", "mic", lambda: WavSource(wav, speed=0), max_attempts=3
+        )
+        assert sent == 10
+
+
 class TestReconnectionAndABusyLane:
     """A link that dies without a close frame leaves the core thinking the lane
     is held until its keepalive gives up. The client's retry lands in that
