@@ -6,8 +6,11 @@ has an RMS of A / sqrt(2).
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 
+from core import protocol as p
 from core.bleed import BleedGate, rms
 from core.llm.fake import CannedHintGenerator
 from core.main import build_bleed, build_detectors
@@ -93,7 +96,15 @@ class TestBuildBleed:
         assert build_bleed({}) is not None
 
     def test_zero_turns_it_off(self) -> None:
-        assert build_bleed({"bleed_ratio": 0}) is None
+        gate = build_bleed({"bleed_ratio": 0})
+        feed_far(gate, 6000)
+        quiet_voice = frame(3000)
+        assert gate.mic(quiet_voice) == quiet_voice
+
+    def test_off_still_keeps_the_configured_floor_for_the_console(self) -> None:
+        # Built even when off, so turning it on mid-call uses the configured
+        # far floor instead of the default.
+        assert build_bleed({"bleed_ratio": 0, "bleed_far_floor": 600}).far_floor == 600.0
 
     def test_the_far_floor_is_configurable(self) -> None:
         # Raw RMS, so it depends on capture gain; a fixed 250 is only right for
@@ -102,7 +113,7 @@ class TestBuildBleed:
         assert build_bleed({"bleed_far_floor": 600}).far_floor == 600.0
 
     def test_the_ratio_is_configurable(self) -> None:
-        assert build_bleed({"bleed_ratio": 3.5}).ratio == 3.5  # type: ignore[union-attr]
+        assert build_bleed({"bleed_ratio": 3.5}).ratio == 3.5
 
 
 class TestInTheCore:
@@ -152,3 +163,53 @@ class TestInTheCore:
         await core.start_session()
         quiet_voice = frame(500)
         assert gate.mic(quiet_voice) == quiet_voice
+
+
+class _Console:
+    """Stands in for a console connection; ``dispatch`` only writes to it."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    async def send(self, message: str) -> None:
+        self.sent.append(message)
+
+
+class TestSetFromTheConsole:
+    """The person in the call raises the ratio when the speakers reach their lane."""
+
+    def core(self, bleed: BleedGate | None) -> tuple[Core, RecordingRecognizer]:
+        return TestInTheCore().core(bleed)
+
+    async def test_raising_it_silences_bleed_from_the_next_frame(self) -> None:
+        # Off, the speakers at a third of the far level reach the recognizer as
+        # the user; at 4 they are silenced.
+        core, recognizer = self.core(bleed=BleedGate(ratio=0.0))
+        await TestInTheCore().play(core, mic_amplitude=3000)
+        assert any(lane == "mic" for lane, _ in recognizer.fed)
+
+        await core.dispatch(p.BleedSet(ratio=4.0), _Console())  # type: ignore[arg-type]
+        recognizer.fed.clear()
+        await TestInTheCore().play(core, mic_amplitude=3000)
+        assert not any(lane == "mic" for lane, _ in recognizer.fed)
+
+    async def test_it_can_be_turned_on_when_the_core_started_without_it(self) -> None:
+        core, _ = self.core(bleed=None)
+        await core.dispatch(p.BleedSet(ratio=2.0), _Console())  # type: ignore[arg-type]
+        assert core.bleed is not None and core.bleed.ratio == 2.0
+
+    async def test_every_console_is_told_the_new_value(self) -> None:
+        # A phone and a laptop on the same call must not show different values.
+        core, _ = self.core(bleed=BleedGate(ratio=2.0))
+        sent: list[str] = []
+
+        async def broadcast(message: str) -> None:
+            sent.append(message)
+
+        core.broadcast = broadcast  # type: ignore[method-assign]
+        await core.dispatch(p.BleedSet(ratio=3.0), _Console())  # type: ignore[arg-type]
+        assert json.loads(sent[-1])["bleed_ratio"] == 3.0
+
+    def test_the_state_event_reports_off_without_a_gate(self) -> None:
+        core, _ = self.core(bleed=None)
+        assert json.loads(core.state_event())["bleed_ratio"] == 0.0

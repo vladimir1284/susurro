@@ -103,11 +103,15 @@ def build_detectors(config: dict[str, Any]) -> dict[str, Detector] | None:
     return {"far": far, "mic": build_detector(config)}
 
 
-def build_bleed(config: dict[str, Any]) -> BleedGate | None:
-    """The loudspeaker rule for the mic lane. ``bleed_ratio = 0`` turns it off."""
+def build_bleed(config: dict[str, Any]) -> BleedGate:
+    """The loudspeaker rule for the mic lane. ``bleed_ratio = 0`` starts it off.
+
+    Built even when off, so the console can turn it on mid-call and the
+    configured far floor still applies.
+    """
     ratio = float(config.get("bleed_ratio", BleedGate.ratio))
     floor = float(config.get("bleed_far_floor", BleedGate.far_floor))
-    return BleedGate(ratio=ratio, far_floor=floor) if ratio > 0 else None
+    return BleedGate(ratio=ratio, far_floor=floor)
 
 
 def build_history(config: dict[str, Any]) -> HistoryStore:

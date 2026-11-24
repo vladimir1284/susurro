@@ -15,6 +15,10 @@ export const EMPTY = Object.freeze({
   // requiring the id to be known in advance.
   profiles: [],
   lanes: { mic: "down", far: "down" },
+  // The loudspeaker rule for the mic lane: mic sound quieter than this many
+  // times the far lane is taken for the speakers and silenced. 0 is off. Null
+  // until the core reports it.
+  bleedRatio: null,
   // What the two models are actually doing, as the core reports it.
   stt: "ready",
   llm: "unknown",
@@ -48,6 +52,21 @@ export const EMPTY = Object.freeze({
   errors: [],
 });
 
+// The values the console steps through. Coarse on purpose: it is changed mid-call
+// by someone watching the far voice appear in their own lane, and each press has
+// to make a difference they can see. 8 is the most the core accepts.
+export const BLEED_STEPS = Object.freeze([0, 1, 1.5, 2, 3, 4, 6, 8]);
+
+// The next step up (direction 1) or down (-1) from the current ratio, which may
+// sit between steps when it came from the core's configuration.
+export function bleedStep(current, direction) {
+  const value = current ?? 0;
+  if (direction > 0) {
+    return BLEED_STEPS.find((step) => step > value) ?? BLEED_STEPS.at(-1);
+  }
+  return [...BLEED_STEPS].reverse().find((step) => step < value) ?? 0;
+}
+
 export function initial() {
   return structuredClone(EMPTY);
 }
@@ -62,6 +81,7 @@ export function apply(state, event) {
         ...state,
         session: event.session,
         lanes: { ...event.lanes },
+        bleedRatio: event.bleed_ratio ?? state.bleedRatio,
         stt: event.stt,
         llm: event.llm,
         // Leaving a live session clears what was said. The transcript belongs

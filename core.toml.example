@@ -44,7 +44,8 @@ end_windows = 24
 # With loudspeakers the mic also hears the far voice. While the far lane is loud,
 # mic frames quieter than this multiple of it are silenced. 0 turns it off. A
 # quiet user talking over the other person can lose words at 2.0; headphones are
-# the better fix.
+# the better fix. This is the starting value: the console's "speakers" control
+# changes it during a call, without saving it.
 bleed_ratio = 2.0
 # Raw RMS under which the far lane counts as silent and the rule stands down. It
 # depends on capture gain: far speech measured 400-950 and idle noise 50-125 on

@@ -65,6 +65,10 @@ h1 {
 
 header .spacer { flex: 1; }
 
+.bleed-control { display: inline-flex; align-items: center; gap: 4px; }
+.bleed-control button { padding: 8px 12px; }
+.pill[data-off="true"] { color: var(--muted); border-style: dashed; }
+
 button {
   font: inherit;
   font-size: 15px;

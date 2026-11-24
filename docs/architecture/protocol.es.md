@@ -82,7 +82,7 @@ JSON bidireccional. Sin tramas binarias.
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
-{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"}}
+{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
 ```
 
@@ -145,6 +145,7 @@ Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
 {"type":"hint.cancel","hint_id":"h-93"}
 {"type":"ask.request","question":"¿Qué presupuesto dijeron?"}
 {"type":"ask.cancel","ask_id":"q-4"}
+{"type":"bleed.set","ratio":3}
 {"type":"session.config","profile_id":"backend-role-acme","language":"es","mode":"conversational"}
 {"type":"session.start"}
 {"type":"session.stop"}
@@ -199,6 +200,11 @@ perfiles se pueden editar a mitad de sesión.
     rechazan si pudieran direccionar algo fuera del directorio de perfiles —comprobado aquí
     y en el almacén de perfiles— pero eso es contención, no autenticación. Ver
     [Visión general](overview.md#supuestos-de-red).
+
+`bleed_ratio` es la regla de altavoces del carril `mic` tal como está ahora
+([Audio](audio.md#altavoces)); `0` significa apagada. `bleed.set` la cambia, de `0` a `8`, en
+cualquier momento, también con la sesión en marcha, y todas las consolas reciben el nuevo
+`state`. No se guarda.
 
 `state` informa de lo que están haciendo realmente los dos modelos. `stt` es `loading`
 mientras se leen los pesos —la primera ejecución los descarga, lo que tarda minutos— y

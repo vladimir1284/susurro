@@ -43,6 +43,11 @@ HINT_END_REASONS: Final[frozenset[str]] = frozenset({"complete", "cancelled", "e
 #: crowd the conversation itself out of the model's context.
 MAX_QUESTION_CHARS: Final = 2000
 
+#: Highest loudspeaker ratio the console may set (see ``core.bleed``). Past it
+#: the mic lane is silenced whenever the far lane talks, whatever the user says,
+#: which is headphones' job, not a ratio's.
+MAX_BLEED_RATIO: Final = 8.0
+
 #: The only audio format the core accepts. Both values are fixed rather than
 #: negotiated: 16 kHz is what the speech models consume, and a 20 ms frame is
 #: what the voice activity detector steps on.
@@ -409,12 +414,17 @@ def export(session_id: str, markdown: str) -> str:
     )
 
 
-def state(session: str, stt: str, llm: str, lanes: dict[str, str]) -> str:
+def state(
+    session: str, stt: str, llm: str, lanes: dict[str, str], bleed_ratio: float = 0.0
+) -> str:
     unknown = set(lanes) - LANES
     if unknown:
         raise MalformedMessage(f"unknown lane(s) {sorted(unknown)}")
     return json.dumps(
-        {"type": "state", "session": session, "stt": stt, "llm": llm, "lanes": lanes}
+        {
+            "type": "state", "session": session, "stt": stt, "llm": llm,
+            "lanes": lanes, "bleed_ratio": bleed_ratio,
+        }
     )
 
 
@@ -456,6 +466,18 @@ class AskRequest:
 @dataclass(frozen=True, slots=True)
 class AskCancel:
     ask_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class BleedSet:
+    """A new loudspeaker ratio for the mic lane, from the person in the call.
+
+    They are the only one who can see the far voice turning up in their own
+    lane, and the right value depends on where the speakers are. 0 turns the
+    rule off.
+    """
+
+    ratio: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -532,6 +554,7 @@ ConsoleCommand = (
     | HintCancel
     | AskRequest
     | AskCancel
+    | BleedSet
     | SessionConfig
     | SessionStart
     | SessionStop
@@ -553,6 +576,7 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "hint.cancel": frozenset({"type", "hint_id"}),
     "ask.request": frozenset({"type", "question"}),
     "ask.cancel": frozenset({"type", "ask_id"}),
+    "bleed.set": frozenset({"type", "ratio"}),
     "session.config": frozenset({"type", "profile_id", "language", "mode"}),
     "session.start": frozenset({"type"}),
     "session.stop": frozenset({"type"}),
@@ -600,6 +624,14 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
         if not ask_id:
             raise MalformedMessage("ask_id must not be empty")
         return AskCancel(ask_id=ask_id)
+    if kind == "bleed.set":
+        ratio = obj.get("ratio")
+        # bool is an int in Python; true must not read as a ratio of 1.
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)):
+            raise MalformedMessage("ratio must be a number")
+        if not 0 <= ratio <= MAX_BLEED_RATIO:
+            raise MalformedMessage(f"ratio must be between 0 and {MAX_BLEED_RATIO:g}")
+        return BleedSet(ratio=float(ratio))
     if kind == "session.config":
         profile_id = _require(obj, "profile_id", str)
         if not profile_id:

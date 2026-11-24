@@ -19,6 +19,12 @@
   <span class="pill" id="model-pill" hidden></span>
   <span class="pill" id="context-pill" hidden></span>
   <span class="spacer"></span>
+  <span class="bleed-control" role="group" aria-label="Loudspeaker filter"
+        title="Raise it when what the speakers play shows up as your words. Too high also drops your own quiet words.">
+    <button id="bleed-down" type="button" aria-label="Lower the loudspeaker filter" disabled>−</button>
+    <span class="pill" id="bleed-value">speakers –</span>
+    <button id="bleed-up" type="button" aria-label="Raise the loudspeaker filter" disabled>+</button>
+  </span>
   <label class="visually-hidden" for="profile">Profile</label>
   <select id="profile" aria-label="Profile"></select>
   <button id="start" type="button">Start</button>

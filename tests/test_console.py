@@ -163,6 +163,33 @@ class TestViewModel:
         ]
         assert run_js("return state.lines.length", events) == 0
 
+    def test_the_bleed_ratio_follows_the_core(self, run_js) -> None:
+        events = [
+            {"type": "state", "session": "idle", "stt": "r", "llm": "r",
+             "lanes": {"mic": "down", "far": "down"}, "bleed_ratio": 2.0},
+        ]
+        assert run_js("return state.bleedRatio", events) == 2.0
+
+    def test_a_state_without_the_ratio_keeps_the_last_one(self, run_js) -> None:
+        events = [
+            {"type": "state", "session": "idle", "stt": "r", "llm": "r",
+             "lanes": {"mic": "down", "far": "down"}, "bleed_ratio": 3},
+            {"type": "state", "session": "live", "stt": "r", "llm": "r",
+             "lanes": {"mic": "up", "far": "up"}},
+        ]
+        assert run_js("return state.bleedRatio", events) == 3
+
+    def test_bleed_steps(self, run_js) -> None:
+        # From a configured value between steps, a press lands on the next
+        # step rather than jumping past it or staying put.
+        cases = run_js(
+            """return [m.bleedStep(0, 1), m.bleedStep(2, 1), m.bleedStep(2.5, 1),
+                       m.bleedStep(2.5, -1), m.bleedStep(1, -1), m.bleedStep(0, -1),
+                       m.bleedStep(8, 1), m.bleedStep(null, 1)]""",
+            [],
+        )
+        assert cases == [1, 3, 3, 2, 0, 0, 8, 1]
+
     def test_errors_are_kept_but_bounded(self, run_js) -> None:
         events = [
             {"type": "error", "code": f"e{i}", "detail": "d"} for i in range(8)
@@ -1079,3 +1106,24 @@ class TestQuestionPage:
         page.locator("#ask-cancel").click()
         expect(page.locator("#ask-thread .meta")).to_contain_text("cancelled")
         expect(page.locator("#ask-cancel")).to_be_hidden()
+
+
+class TestBleedControl:
+    """The loudspeaker filter, changed from the console mid-call."""
+
+    def test_raising_it_reaches_the_core_and_shows(self, page: Page, live_console) -> None:
+        url, core = live_console
+        page.goto(f"{url}/?token={TOKEN}&profile=en-technical-backend")
+        # The fixture core starts without a gate, which the console shows as off.
+        expect(page.locator("#bleed-value")).to_have_text("speakers off")
+        expect(page.locator("#bleed-down")).to_be_disabled()
+        page.locator("#start").click()
+        expect(page.locator("#session-pill")).to_have_text("live")
+        page.locator("#bleed-up").click()
+        expect(page.locator("#bleed-value")).to_have_text("speakers ×1")
+        page.locator("#bleed-up").click()
+        expect(page.locator("#bleed-value")).to_have_text("speakers ×1.5")
+        assert core.bleed is not None and core.bleed.ratio == 1.5
+        page.locator("#bleed-down").click()
+        expect(page.locator("#bleed-value")).to_have_text("speakers ×1")
+        assert core.bleed.ratio == 1.0

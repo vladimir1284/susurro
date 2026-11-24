@@ -80,7 +80,7 @@ Bidirectional JSON. No binary frames.
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
-{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"}}
+{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
 ```
 
@@ -141,6 +141,7 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"hint.cancel","hint_id":"h-93"}
 {"type":"ask.request","question":"What did they say the budget was?"}
 {"type":"ask.cancel","ask_id":"q-4"}
+{"type":"bleed.set","ratio":3}
 {"type":"session.config","profile_id":"backend-role-acme","language":"en","mode":"conversational"}
 {"type":"session.start"}
 {"type":"session.stop"}
@@ -194,6 +195,10 @@ edited mid-session.
     could address anything outside the profile directory — checked both here and in the
     profile store — but that is containment, not authentication. See
     [Overview](overview.md#network-assumptions).
+
+`bleed_ratio` is the loudspeaker rule on the mic lane as it stands
+([Audio](audio.md#loudspeakers)); `0` means off. `bleed.set` changes it, from `0` to `8`, at
+any time including mid-session, and every console is sent the new `state`. It is not saved.
 
 `state` reports what the two models are actually doing. `stt` is `loading` while weights
 are being read — a first run downloads them, which takes minutes — and `ready` afterwards.

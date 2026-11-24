@@ -207,6 +207,12 @@ class TestConsoleEvents:
         )
         assert event["lanes"] == {"mic": "up", "far": "down"}
 
+    def test_state_carries_the_bleed_ratio(self) -> None:
+        event = json.loads(
+            p.state("live", "ready", "ready", {"mic": "up", "far": "up"}, bleed_ratio=2.0)
+        )
+        assert event["bleed_ratio"] == 2.0
+
     def test_state_rejects_an_unknown_lane(self) -> None:
         with pytest.raises(p.MalformedMessage, match="unknown lane"):
             p.state("live", "ready", "ready", {"mic": "up", "ambient": "up"})
@@ -437,3 +443,21 @@ class TestQuestions:
         }
         with pytest.raises(p.MalformedMessage):
             p.context(-1, 0, compacting=False, omitted=False)
+
+
+class TestBleedSet:
+    def test_parses(self) -> None:
+        assert p.parse_console_command('{"type":"bleed.set","ratio":3}') == p.BleedSet(ratio=3.0)
+
+    def test_zero_is_allowed_and_means_off(self) -> None:
+        assert p.parse_console_command('{"type":"bleed.set","ratio":0}') == p.BleedSet(ratio=0.0)
+
+    @pytest.mark.parametrize("raw", ["-1", "8.5", "NaN", "Infinity"])
+    def test_rejects_out_of_range(self, raw: str) -> None:
+        with pytest.raises(p.MalformedMessage, match="between 0 and 8"):
+            p.parse_console_command('{"type":"bleed.set","ratio":' + raw + "}")
+
+    @pytest.mark.parametrize("raw", ["true", '"2"', "null"])
+    def test_rejects_what_is_not_a_number(self, raw: str) -> None:
+        with pytest.raises(p.MalformedMessage, match="must be a number"):
+            p.parse_console_command('{"type":"bleed.set","ratio":' + raw + "}")

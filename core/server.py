@@ -365,6 +365,7 @@ class Core:
             stt=self._stt_status,
             llm=self._llm_status,
             lanes=dict(self.state.lanes),
+            bleed_ratio=self.bleed.ratio if self.bleed is not None else 0.0,
         )
 
     # -- long calls ------------------------------------------------------------ #
@@ -812,6 +813,14 @@ class Core:
                 case p.AskCancel(ask_id=ask_id):
                     await self.cancel_ask(ask_id)
                     return
+                case p.BleedSet(ratio=ratio):
+                    # Allowed live: that is when the far voice shows up in the
+                    # user's lane. Frames already decoded stay as they are.
+                    if self.bleed is None:
+                        self.bleed = BleedGate(ratio=ratio)
+                    else:
+                        self.bleed.ratio = ratio
+                    log.info("bleed ratio set to %g from the console", ratio)
         except (TransitionError, ProfileError, HistoryError, AskUnavailable) as exc:
             await connection.send(p.error(exc.code, str(exc)))
             return

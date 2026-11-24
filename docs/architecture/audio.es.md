@@ -102,6 +102,15 @@ puede perder palabras. La regla también depende de dónde esté el micrófono: 
 altavoces, la fuga es más fuerte de lo que el ratio espera y pasa. Los auriculares siguen siendo
 la mejor respuesta. Una grabación; son mediciones, no garantías.
 
+El ratio adecuado depende de la sala, y solo quien está en la llamada ve cuándo falla: las
+palabras del otro lado aparecen en su propio carril. Por eso la consola puede cambiarlo en
+cualquier momento, antes o durante la llamada, con el control `speakers` junto al selector de
+perfil (`bleed.set` en el [protocolo](protocol.md)). Se aplica desde el siguiente fotograma de
+audio; las líneas ya transcritas se quedan como estaban. Pasa por 0 (apagado), 1, 1.5, 2, 3,
+4, 6 y 8, y no se guarda: un core reiniciado vuelve a empezar desde `bleed_ratio`. Súbelo
+cuando se cuelan los altavoces y bájalo cuando se pierden tus propias palabras dichas en voz
+baja.
+
 ### Ejecutarlo sin torch
 
 El paquete `silero-vad` declara una dependencia dura de torch, que es una cosa enorme para

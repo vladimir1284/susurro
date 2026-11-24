@@ -100,6 +100,14 @@ also depends on where the microphone is: next to the speakers, the bleed is loud
 ratio expects and gets through. Headphones remain the better answer. One recording; these are
 measurements, not guarantees.
 
+The right ratio depends on the room, and only the person in the call sees it going wrong:
+the other side's words turning up in their own lane. So the console can change it at any
+time, before or during a call, with the `speakers` control next to the profile picker
+(`bleed.set` in the [protocol](protocol.md)). It applies from the next audio frame; lines
+already transcribed stay as they were. It steps through 0 (off), 1, 1.5, 2, 3, 4, 6 and 8,
+and is not saved: a restarted core starts again from `bleed_ratio`. Raise it when the
+speakers get through, lower it when your own quiet words go missing.
+
 ### Running it without torch
 
 The `silero-vad` package declares a hard dependency on torch, which is an enormous thing

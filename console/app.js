@@ -1,7 +1,9 @@
 // Console wiring: socket in, DOM out. All of the interesting behaviour lives
 // in state.js, which has no DOM and is tested on its own.
 
-import { apply, initial, isLive, medianLatency, pendingAsk, speaker } from "./state.js";
+import {
+  apply, bleedStep, BLEED_STEPS, initial, isLive, medianLatency, pendingAsk, speaker,
+} from "./state.js";
 
 const params = new URLSearchParams(location.search);
 const TOKEN = params.get("token") ?? "";
@@ -14,6 +16,9 @@ const el = {
   profile: document.getElementById("profile"),
   mic: document.getElementById("lane-mic"),
   far: document.getElementById("lane-far"),
+  bleedDown: document.getElementById("bleed-down"),
+  bleedUp: document.getElementById("bleed-up"),
+  bleedValue: document.getElementById("bleed-value"),
   transcript: document.getElementById("transcript"),
   hintBody: document.getElementById("hint-body"),
   hintMeta: document.getElementById("hint-meta"),
@@ -116,6 +121,7 @@ function render() {
     el[lane].textContent = `${lane} ${state.lanes[lane] === "up" ? "●" : "○"}`;
   }
 
+  renderBleed();
   renderLatency();
   renderProfiles();
   renderEditor();
@@ -236,6 +242,17 @@ function renderModels() {
     return;
   }
   el.modelPill.hidden = true;
+}
+
+function renderBleed() {
+  const ratio = state.bleedRatio;
+  const known = ratio !== null;
+  el.bleedValue.textContent = !known ? "speakers –" : ratio === 0 ? "speakers off" : `speakers ×${ratio}`;
+  el.bleedValue.dataset.off = String(known && ratio === 0);
+  // Usable whether or not a session is live: the place to set it is before the
+  // call, the moment to change it is during one.
+  el.bleedDown.disabled = !state.connected || !known || ratio <= 0;
+  el.bleedUp.disabled = !state.connected || !known || ratio >= BLEED_STEPS.at(-1);
 }
 
 function renderLatency() {
@@ -466,6 +483,12 @@ el.start.addEventListener("click", () => {
 });
 el.profile.addEventListener("change", render);
 el.stop.addEventListener("click", () => send({ type: "session.stop" }));
+
+for (const [button, direction] of [[el.bleedDown, -1], [el.bleedUp, 1]]) {
+  button.addEventListener("click", () =>
+    send({ type: "bleed.set", ratio: bleedStep(state.bleedRatio, direction) }),
+  );
+}
 
 el.history.addEventListener("click", () => {
   historyOpen = true;

@@ -80,7 +80,7 @@ class TestDocumentedExamples:
             "transcript.partial", "transcript.final", "hint.start", "hint.delta",
             "hint.end", "state", "error", "ready", "hello", "profiles", "profile",
             "sessions", "export", "ask.start", "ask.delta", "ask.end", "context",
-            "ask.request", "ask.cancel",
+            "ask.request", "ask.cancel", "bleed.set",
             "hint.request", "hint.cancel", "session.config", "session.start",
             "session.stop", "profiles.request", "profile.request", "profile.save",
             "sessions.request", "session.export", "session.delete",
@@ -97,7 +97,7 @@ class TestDocumentedExamples:
             e
             for e in self.examples()
             if e["type"].startswith(
-                ("hint.", "ask.", "session.", "profiles.", "profile.")
+                ("hint.", "ask.", "session.", "profiles.", "profile.", "bleed.")
             )
             and e["type"] not in outbound
         ]
