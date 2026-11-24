@@ -113,6 +113,36 @@ cuelgue.
 
 ## 4. Captura el audio
 
+### En la consola, cuando el núcleo corre en la máquina de la reunión
+
+En Linux con PulseAudio o PipeWire, el núcleo captura él mismo los dispositivos de esta
+máquina; no hay nada más que arrancar. Abre la consola, pulsa **Audio** y:
+
+1. **Tu micrófono.** Elígelo en la primera lista y habla: su barra debe moverse y quedarse
+   alrededor de la marca de -12 dBFS mientras hablas. ¿No sabes cuál entrada es cuál? Pulsa
+   **Find my microphone** y habla normal durante tres segundos. Aparece el nombre de la
+   entrada que subió con tu voz, con **Use it** si no es la seleccionada. Una entrada que
+   sube poco, o que solo zumba, no se ofrece.
+2. **La llamada.** Elige **Follow the call (auto)**. El carril far captura entonces la
+   salida por la que suena tu navegador, y la sigue cuando cambia: unos auriculares
+   Bluetooth que se conectan o se caen a mitad de llamada no hacen perder el carril. Pon
+   algo a sonar en la pestaña de la reunión: la barra debe moverse.
+3. Cierra el panel. La elección de cada carril se recuerda para el próximo arranque del
+   núcleo.
+
+Lo que dicen las barras:
+
+- Un carril en **rojo** en la cabecera o en el panel dice por qué: `digital silence` es una
+  entrada que entrega ceros exactos (un dispositivo muerto o equivocado: la entrada USB por
+  defecto hizo esto durante 45 minutos de una llamada real); `source lost; reopening it` es
+  un dispositivo que desapareció y se reintenta hasta que vuelve.
+- **All sources** lista todas las entradas y salidas de la máquina, cada una con su barra,
+  mientras el panel está abierto. Con el panel cerrado no queda nada abierto salvo las
+  fuentes de los dos carriles.
+- Los dispositivos se pueden cambiar a mitad de llamada, sin parar la sesión.
+
+### Con el cliente de captura: otra máquina, o una grabación
+
 En la máquina que aloja la reunión, **no** en la que ejecuta los modelos, si puedes
 evitarlo. 16 GB alcanzan para los modelos o para una videollamada, no cómodamente para
 ambos.
@@ -169,9 +199,12 @@ Una vez montado, una llamada son cinco pasos, en este orden:
 2. `.venv/bin/susurro-core --config core.toml --check`. Arregla cualquier `FAIL` antes de
    seguir; este es el momento en que sale barato.
 3. `.venv/bin/susurro-core --config core.toml`.
-4. Arranca el cliente de captura en la máquina que aloja la reunión.
-5. Abre la consola en el teléfono, elige el perfil, pulsa **Start**. Los dos carriles deben
-   estar en verde antes de que empiece la llamada.
+4. Abre la consola con el enlace que imprimió el núcleo (`console: http://…/?token=…`). Si
+   el núcleo captura esta máquina, revisa **Audio**: la barra de tu micrófono se mueve al
+   hablar y la llamada está en **Follow the call (auto)**. Si no, arranca el cliente de
+   captura en la máquina que aloja la reunión.
+5. Elige el perfil, pulsa **Start**. Los dos carriles deben estar en verde antes de que
+   empiece la llamada.
 
 `Ctrl-C` para el core y el cliente de captura. Los servidores de modelos pueden quedarse
 arriba entre llamadas.
@@ -181,12 +214,17 @@ arriba entre llamadas.
 | Síntoma | Causa probable |
 |---|---|
 | La consola no conecta | Token que no coincide, o el núcleo escuchando en loopback y tú en otra máquina. Se niega a `0.0.0.0` sin `--allow-public-bind`. |
-| Un carril nunca se pone verde | El cliente de captura murió, o está reintentando. Ejecútalo en primer plano y lee su registro. |
+| La cabecera dice `no token in this link` o `token refused` | A la URL de la consola le falta `?token=…`, o lleva uno viejo. Abre el enlace `console:` que imprimió el núcleo al arrancar. |
+| `stt_failed` con `Connection refused` | El servidor de voz no está corriendo, o el túnel hacia él está caído. Arráncalo y luego `--check`. |
+| Un carril en rojo con `digital silence` | Esa entrada entrega ceros exactos: muerta, silenciada por hardware o el dispositivo equivocado. **Audio** → **Find my microphone**. |
+| Un carril en rojo con `source lost` | El dispositivo desapareció (unos auriculares se cayeron). Se reintenta hasta que vuelva; mientras, elige otro, o usa **Follow the call (auto)** para el carril far. |
+| No aparece el botón **Audio** | El núcleo no captura esta máquina: no hay servidor compatible con PulseAudio, o `[capture] local = false`. Usa el cliente de captura. |
+| Un carril nunca se pone verde | Nada lo captura: elige una fuente en **Audio**, o el cliente de captura murió o está reintentando (ejecútalo en primer plano y lee su registro). |
 | La cabecera dice `no model server` | El núcleo arrancó la sesión y el servidor del modelo no respondió. La transcripción funciona; las sugerencias no, hasta que vuelva. |
 | La cabecera dice `loading speech model…` | Primera ejecución, descargando pesos. Unos minutos y desaparece. |
 | La cabecera de la consola dice `reconnecting…` | El núcleo no es alcanzable. Todos los controles quedan desactivados hasta que vuelva el socket. |
 | `lane_busy` | Ya hay algo conectado en ese carril, normalmente un cliente de captura que olvidaste parar. |
-| La transcripción está vacía con los carriles arriba | Dispositivo `far` equivocado: estás capturando silencio. `--list-devices` y prueba el otro monitor. |
+| La transcripción está vacía con los carriles arriba | Dispositivo `far` equivocado: estás capturando silencio. En **Audio**, comprueba que la barra far se mueve mientras suena la llamada, o usa **Follow the call (auto)**; con el cliente de captura, `--list-devices` y prueba el otro monitor. |
 | La transcripción se atrasa, o el core registra `lane … is Ns behind real time` | El modelo de voz va ahora más lento que el tiempo real. El core ya descarta parciales para mantener los finales al día, así que lo que ves son parciales más escasos, no un retraso que crece. Si persiste, prueba un modelo más pequeño y ejecuta el benchmark. Un servidor de modelo que comparte máquina con algo pesado puede ir varias veces más lento que una hora antes; mira qué más corre ahí. |
 | `stt_failed` con `timed out` | Una petición al servidor de voz tardó más de 30 s: estaba saturado o atascado. Mira el log del propio servidor. |
 | El carril `mic` transcribe las palabras de la otra parte | Altavoces: el micrófono las oye. Usa auriculares. Si no puedes, espera líneas cortas y confusas en el carril `mic` mientras ella habla, y a veces relleno tipo "gracias por ver el vídeo"; el core descarta transcripciones que no pudieron pronunciarse, pero no estas. |

@@ -112,6 +112,34 @@ normal, not a hang.
 
 ## 4. Capture audio
 
+### In the console, when the core runs on the meeting machine
+
+On Linux with PulseAudio or PipeWire, the core captures this machine's devices itself; there
+is nothing else to start. Open the console, press **Audio**, and:
+
+1. **Your microphone.** Pick it in the first list and speak: its bar should move and sit
+   around the mark at -12 dBFS while you talk. Not sure which input is which? Press
+   **Find my microphone** and speak normally for three seconds. The input that rose with
+   your voice is named, with **Use it** if it is not the one selected. An input that rises
+   only a little, or only hums, is not offered.
+2. **The call.** Choose **Follow the call (auto)**. The far lane then captures the output
+   your browser plays through, and follows it when it moves: a Bluetooth headset connecting
+   or dropping mid-call does not lose the lane. Play something in the meeting tab: the bar
+   should move.
+3. Close the panel. Each lane's choice is remembered for the next start of the core.
+
+What the bars tell you:
+
+- A **red** lane in the header or in the panel says why: `digital silence` is an input that
+  delivers exact zeros (a dead or wrong device: the default USB input did this for 45
+  minutes of a real call); `source lost; reopening it` is a device that went away, being
+  retried until it is back.
+- **All sources** lists every input and output on the machine with its own bar, while the
+  panel is open. Nothing is held open when it is closed, except the two lanes' sources.
+- Devices can be changed mid-call, without stopping the session.
+
+### With the capture client: another machine, or a recording
+
 On the machine hosting the meeting — **not** the one running the models, if you can avoid
 it. 16 GB is enough for the models or for a video call, not comfortably for both.
 
@@ -167,9 +195,11 @@ Once it is set up, a call is five steps, in this order:
 2. `.venv/bin/susurro-core --config core.toml --check`. Fix any `FAIL` before going on;
    this is the moment it is cheap.
 3. `.venv/bin/susurro-core --config core.toml`.
-4. Start the capture client on the machine hosting the meeting.
-5. Open the console on the phone, pick the profile, press **Start**. Both lanes should be
-   green before the call begins.
+4. Open the console with the link the core printed (`console: http://…/?token=…`). If the
+   core captures this machine, check **Audio**: your microphone's bar moves when you speak,
+   the call is on **Follow the call (auto)**. Otherwise start the capture client on the
+   machine hosting the meeting.
+5. Pick the profile, press **Start**. Both lanes should be green before the call begins.
 
 `Ctrl-C` stops the core and the capture client. The model servers can stay up between calls.
 
@@ -178,12 +208,17 @@ Once it is set up, a call is five steps, in this order:
 | Symptom | Likely cause |
 |---|---|
 | Console will not connect | Token mismatch, or the core bound to loopback and you are on another machine. It refuses `0.0.0.0` without `--allow-public-bind`. |
-| A lane never turns green | The capture client exited, or is retrying. Run it in the foreground and read its log. |
+| The header says `no token in this link` or `token refused` | The console URL lacks `?token=…`, or carries an old one. Open the `console:` link the core printed when it started. |
+| `stt_failed` with `Connection refused` | The speech server is not running, or the tunnel to it is down. Start it, then `--check`. |
+| A lane is red with `digital silence` | That input delivers exact zeros: dead, muted in hardware, or the wrong device. **Audio** → **Find my microphone**. |
+| A lane is red with `source lost` | The device went away (a headset dropped). It is retried until it comes back; pick another meanwhile, or use **Follow the call (auto)** for the far lane. |
+| No **Audio** button | The core does not capture this machine: no PulseAudio-compatible server, or `[capture] local = false`. Use the capture client. |
+| A lane never turns green | Nothing captures it: pick a source in **Audio**, or the capture client exited or is retrying (run it in the foreground and read its log). |
 | The console header says `no model server` | The core started a session and the model server did not answer. Transcription works; hints will not until it is back. |
 | The console header says `loading speech model…` | First run, downloading weights. Minutes, then it goes away. |
 | The console header says `reconnecting…` | The core is unreachable. Every control is disabled until the socket is back. |
 | `lane_busy` | Something is already connected on that lane — usually a capture client you forgot to stop. |
-| Transcript is empty but lanes are up | Wrong `far` device: you are capturing silence. `--list-devices` and try the other monitor. |
+| Transcript is empty but lanes are up | Wrong `far` device: you are capturing silence. In **Audio**, check the far bar moves while the call plays, or use **Follow the call (auto)**; with the capture client, `--list-devices` and try the other monitor. |
 | Transcript lags behind, or the core logs `lane … is Ns behind real time` | The speech model is slower than real time at the moment. The core already drops partials to keep the finals current, so what you see is sparser partials, not a growing delay. If it persists, try a smaller model and run the benchmark. A model server that shares its machine with something heavy can be several times slower than it was an hour earlier; check what else is running there. |
 | `stt_failed` with `timed out` | A request to the speech server took longer than 30 s: it was overloaded or stuck. Check the server's own log. |
 | The `mic` lane transcribes the other party's words | Speakers: the microphone hears them. Use headphones. If you cannot, expect short garbled lines on the `mic` lane while they talk, and sometimes "thanks for watching"-style filler; the core discards transcriptions that could not have been spoken, but not these. |

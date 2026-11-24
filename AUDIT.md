@@ -444,3 +444,14 @@ messages carry the detail.
   security model, the docs deployment.
 - **Open and unexplained:** requests that stall for 15 to 17 s on the Mac mini, and LFM2
   2.6B hanging at load under llama.cpp (not under Ollama).
+- **2026-11-24, after the first real meeting (2026-11-23):** the core captures this
+  machine's devices itself (`core/devices.py`, branch `feat/device-select`): a source per
+  lane picked in the console, a live level bar for every source, far lane on `auto`
+  following the sink the browser plays through, a lane whose source ends reopened with
+  backoff and shown red instead of dying in silence, exact zeros and DC offset flagged,
+  **Find my microphone** (a 3 s speech probe), and the choice remembered across restarts.
+  Checked on this machine's PulseAudio with the fifine: listing and bars work. **Not checked
+  with real audio:** far `auto` during a Meet call, and a Bluetooth headset dropping
+  mid-call. The same silent lane death is still open in `capture/client.py`, the
+  `susurro-capture` path. Why the CSCTEK input gave exact zeros on 11-23 and signal on
+  11-24 is unknown.
