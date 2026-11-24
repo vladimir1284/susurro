@@ -142,6 +142,22 @@ class TestAuthorization:
                 await ws.recv()
             assert ws.close_code == 1008
 
+    async def test_a_refused_token_is_logged_once_not_per_retry(
+        self, url: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A console opened without the token retries every second. The core
+        # closed each attempt without a word, so the only sign was a console
+        # stuck on "reconnecting"; one line per retry would bury the log instead.
+        caplog.set_level("WARNING", logger="susurro.core")
+        for _ in range(3):
+            async with websockets.connect(f"{url}/console") as ws:
+                with pytest.raises(websockets.exceptions.ConnectionClosed):
+                    await ws.recv()
+        refused = [r for r in caplog.records if "token" in r.getMessage()]
+        assert len(refused) == 1
+        assert "/console" in refused[0].getMessage()
+        assert "missing" in refused[0].getMessage()
+
     async def test_an_unknown_endpoint_is_refused(self, url: str) -> None:
         async with websockets.connect(f"{url}/nope?token={TOKEN}") as ws:
             with pytest.raises(websockets.exceptions.ConnectionClosed):

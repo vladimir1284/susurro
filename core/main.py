@@ -272,8 +272,10 @@ def main(argv: list[str] | None = None) -> int:
     core.devices = build_devices(config.get("capture", {}), core)
 
     url = f"http://{settings['host']}:{settings['port']}/?token={token}"
-    print(f"console: {url}")
-    print(f"profiles: {settings['profiles']} {core.profiles.list_ids()}")
+    # Flushed: when stdout is a file or a pipe these lines otherwise sit in the
+    # buffer until the core exits, and the console URL is the one line needed.
+    print(f"console: {url}", flush=True)
+    print(f"profiles: {settings['profiles']} {core.profiles.list_ids()}", flush=True)
     try:
         asyncio.run(run(core, settings["host"], settings["port"], CONSOLE_ROOT))
     except KeyboardInterrupt:

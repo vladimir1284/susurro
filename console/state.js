@@ -10,6 +10,9 @@ export const EMPTY = Object.freeze({
   // disconnected as connected: the last state it saw stays on screen, the
   // controls stay enabled, and a press does nothing with no explanation.
   connected: false,
+  // Set when the core closed the socket over the token (1008): retrying will
+  // not help, and "reconnecting" would send the user looking at the core.
+  refused: false,
   session: "idle",
   // What the core will load, so the console can offer a choice instead of
   // requiring the id to be known in advance.
@@ -82,7 +85,11 @@ export function initial() {
 export function apply(state, event) {
   switch (event.type) {
     case "connection":
-      return { ...state, connected: event.connected };
+      return {
+        ...state,
+        connected: event.connected,
+        refused: !event.connected && Boolean(event.refused),
+      };
 
     case "state":
       return {
@@ -327,4 +334,12 @@ const REASONS = Object.freeze({
 
 export function reasonText(reason) {
   return REASONS[reason] ?? reason;
+}
+
+// What the link pill says while the socket is down.
+export function linkText(state, hasToken) {
+  if (!state.refused) return "reconnecting…";
+  return hasToken
+    ? "token refused: open the console link the core printed"
+    : "no token in this link: open the console link the core printed";
 }

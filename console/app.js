@@ -2,7 +2,7 @@
 // in state.js, which has no DOM and is tested on its own.
 
 import {
-  apply, bleedStep, BLEED_STEPS, initial, isLive, laneHealth, medianLatency, meterPercent,
+  apply, bleedStep, BLEED_STEPS, initial, isLive, laneHealth, linkText, medianLatency, meterPercent,
   meterZone, pendingAsk, reasonText, sourcesFor, speaker,
 } from "./state.js";
 
@@ -129,13 +129,15 @@ function connect() {
     render();
     if (message.type === "profiles") savedProfileId = null;
   });
-  socket.addEventListener("close", () => {
+  socket.addEventListener("close", (event) => {
     // Keep trying, and say so. A console that gives up silently mid-call is
     // bad; one that looks connected while it is not is worse, because every
-    // control still responds and nothing happens.
-    state = apply(state, { type: "connection", connected: false });
+    // control still responds and nothing happens. A refused token is said
+    // apart, and retried slowly: only a core restarted with that token helps.
+    const refused = event.code === 1008;
+    state = apply(state, { type: "connection", connected: false, refused });
     render();
-    setTimeout(connect, 1000);
+    setTimeout(connect, refused ? 5000 : 1000);
   });
 }
 
@@ -160,6 +162,7 @@ function render() {
   renderContext();
 
   el.linkPill.hidden = state.connected;
+  el.linkPill.textContent = linkText(state, TOKEN !== "");
   renderModels();
   // Nothing can be sent while the socket is down, so nothing offers to.
   el.profile.disabled =

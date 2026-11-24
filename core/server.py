@@ -76,6 +76,8 @@ CONTENT_TYPES = {
 
 #: Close codes. 1008 is "policy violation", which is what a bad token is.
 CLOSE_UNAUTHORIZED = 1008
+# A console refused for its token retries every second; say so once a minute.
+REFUSAL_LOG_INTERVAL_S = 60.0
 CLOSE_PROTOCOL = 1002
 
 #: A hint that has not finished by now is abandoned. The user is in a
@@ -274,6 +276,7 @@ class Core:
     #: Checkpoints are written one at a time, so an older snapshot cannot land
     #: after a newer one.
     _checkpoint_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+    _refusals_logged: dict[str, float] = field(default_factory=dict, init=False)
     #: Per lane: frames held back while nobody is speaking, and how many frames
     #: the lane has delivered. See ``route_audio``.
     _preroll: dict[str, deque[tuple[int, bytes]]] = field(default_factory=dict, init=False)
@@ -303,6 +306,25 @@ class Core:
         # compare_digest rather than ==: token comparison should not leak its
         # length or its first differing byte through timing.
         return hmac.compare_digest(supplied, self.token)
+
+    async def refuse(self, connection: ServerConnection, endpoint: str) -> None:
+        """Close a connection whose token is wrong, and say so in the log.
+
+        Without the log line, a console opened without its token sits on
+        "reconnecting" while the core looks healthy.
+        """
+        supplied = parse_qs(urlparse(connection.request.path).query).get("token", [""])[0]
+        reason = "wrong" if supplied else "missing"
+        now = time.monotonic()
+        last = self._refusals_logged.get(endpoint)
+        if last is None or now - last >= REFUSAL_LOG_INTERVAL_S:
+            self._refusals_logged[endpoint] = now
+            log.warning(
+                "refused /%s connections: token %s; open the console URL printed at startup",
+                endpoint,
+                reason,
+            )
+        await connection.close(CLOSE_UNAUTHORIZED, "unauthorized")
 
     # -- fan-out ------------------------------------------------------------ #
 
@@ -443,7 +465,7 @@ class Core:
 
     async def handle_capture(self, connection: ServerConnection) -> None:
         if not self.authorized(connection.request.path):
-            await connection.close(CLOSE_UNAUTHORIZED, "unauthorized")
+            await self.refuse(connection, "capture")
             return
 
         try:
@@ -757,7 +779,7 @@ class Core:
 
     async def handle_console(self, connection: ServerConnection) -> None:
         if not self.authorized(connection.request.path):
-            await connection.close(CLOSE_UNAUTHORIZED, "unauthorized")
+            await self.refuse(connection, "console")
             return
 
         self.consoles.add(connection)

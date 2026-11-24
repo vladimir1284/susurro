@@ -985,6 +985,21 @@ class TestLostConnection:
         expect(page.locator("#hint-button")).to_be_disabled()
 
 
+class TestRefusedToken:
+    # 2026-11-24: the console was opened without ?token=. It showed
+    # "reconnecting…" forever while the core refused every attempt, and the
+    # user could not tell a missing token from a core that was down.
+    def test_a_missing_token_says_so(self, page: Page, empty_console) -> None:
+        url, _ = empty_console
+        page.goto(f"{url}/")
+        expect(page.locator("#link-pill")).to_contain_text("no token")
+
+    def test_a_wrong_token_says_so(self, page: Page, empty_console) -> None:
+        url, _ = empty_console
+        page.goto(f"{url}/?token=stale")
+        expect(page.locator("#link-pill")).to_contain_text("token refused")
+
+
 class TestModelStatusIndicator:
     def test_an_unavailable_model_is_shown(self, page: Page, live_console) -> None:
         # Without it, pressing Hint does nothing visible and the user presses
