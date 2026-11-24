@@ -2,7 +2,8 @@
 // in state.js, which has no DOM and is tested on its own.
 
 import {
-  apply, bleedStep, BLEED_STEPS, initial, isLive, medianLatency, pendingAsk, speaker,
+  apply, bleedStep, BLEED_STEPS, initial, isLive, laneHealth, medianLatency, meterPercent,
+  meterZone, pendingAsk, reasonText, sourcesFor, speaker,
 } from "./state.js";
 
 const params = new URLSearchParams(location.search);
@@ -58,7 +59,24 @@ const el = {
   exportText: document.getElementById("export-text"),
   exportDownload: document.getElementById("export-download"),
   exportClose: document.getElementById("export-close"),
+  audio: document.getElementById("audio"),
+  audioPanel: document.getElementById("audio-panel"),
+  audioClose: document.getElementById("audio-close"),
+  audioSources: document.getElementById("audio-sources"),
 };
+const lanesEl = Object.fromEntries(
+  ["mic", "far"].map((lane) => [lane, {
+    mini: document.getElementById(`meter-${lane}`),
+    select: document.getElementById(`audio-${lane}`),
+    meter: document.getElementById(`audio-meter-${lane}`),
+    db: document.getElementById(`audio-db-${lane}`),
+    note: document.getElementById(`audio-note-${lane}`),
+  }]),
+);
+
+// The audio panel meters every source on the machine while it is open, so it
+// is opened by the user and closed when they are done, never by an event.
+let audioOpen = false;
 
 // The editor is opened by the user, not by the arrival of a profile: a
 // `profile` event also answers a refresh, and popping the panel open under
@@ -87,11 +105,19 @@ function connect() {
   socket = new WebSocket(`${scheme}://${location.host}/console?token=${TOKEN}`);
   socket.addEventListener("open", () => {
     state = apply(state, { type: "connection", connected: true });
+    // A core that restarted forgot that this console was watching.
+    if (audioOpen) send({ type: "devices.open" });
     render();
   });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     state = apply(state, message);
+    // Ten a second: only the bars are redrawn. A full render rebuilds the
+    // transcript, and would close a dropdown the user has open.
+    if (message.type === "levels") {
+      renderMeters();
+      return;
+    }
     // A fresh listing right after a save is the acknowledgement: the core
     // sends one to the saving console before broadcasting it.
     if (message.type === "profiles" && el.editorStatus.textContent === "saving…") {
@@ -122,6 +148,8 @@ function render() {
   }
 
   renderBleed();
+  renderAudio();
+  renderMeters();
   renderLatency();
   renderProfiles();
   renderEditor();
@@ -253,6 +281,121 @@ function renderBleed() {
   // call, the moment to change it is during one.
   el.bleedDown.disabled = !state.connected || !known || ratio <= 0;
   el.bleedUp.disabled = !state.connected || !known || ratio >= BLEED_STEPS.at(-1);
+}
+
+// The options of a lane's picker, as a string to compare: rebuilding a
+// <select> under an open dropdown closes it.
+const renderedOptions = { mic: "", far: "" };
+
+function renderAudio() {
+  const devices = state.devices;
+  el.audio.hidden = devices === null;
+  el.audioPanel.hidden = !audioOpen || devices === null;
+  if (devices === null || !audioOpen) return;
+
+  for (const lane of ["mic", "far"]) {
+    const ui = lanesEl[lane];
+    const recommended = devices.recommended?.[lane];
+    const options = [["", "— not captured here —"]];
+    if (lane === "far") options.push(["auto", "Follow the call (auto)"]);
+    for (const source of sourcesFor(state, lane)) {
+      const marks = [];
+      if (source.name === recommended?.source) marks.push("recommended");
+      if (source.default) marks.push("default");
+      if (source.apps.length) marks.push(`plays: ${source.apps.join(", ")}`);
+      options.push([source.name, source.label + (marks.length ? ` · ${marks.join(" · ")}` : "")]);
+    }
+    const selected = devices.lanes[lane].selected ?? "";
+    const signature = JSON.stringify([options, selected]);
+    if (signature !== renderedOptions[lane]) {
+      renderedOptions[lane] = signature;
+      ui.select.replaceChildren(...options.map(([value, label]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        return option;
+      }));
+      ui.select.value = selected;
+    }
+    ui.select.disabled = !state.connected;
+  }
+
+  el.audioSources.replaceChildren(...devices.sources.map((source) => {
+    const item = document.createElement("li");
+    item.dataset.name = source.name;
+    const name = document.createElement("span");
+    name.className = "source-name";
+    name.textContent = source.label;
+    const meta = document.createElement("span");
+    meta.className = "source-meta";
+    const uses = ["mic", "far"].filter((lane) => devices.lanes[lane].source === source.name);
+    meta.textContent = [
+      source.kind === "input" ? "input" : "monitor",
+      source.default ? "default" : null,
+      source.apps.length ? `plays: ${source.apps.join(", ")}` : null,
+      uses.length ? `in use: ${uses.join(", ")}` : null,
+    ].filter(Boolean).join(" · ");
+    item.append(name, meterElement(), meta);
+    return item;
+  }));
+}
+
+function meterElement() {
+  const meter = document.createElement("span");
+  meter.className = "meter";
+  const fill = document.createElement("span");
+  fill.className = "fill";
+  const target = document.createElement("span");
+  target.className = "target";
+  meter.append(fill, target);
+  return meter;
+}
+
+function paintMeter(meter, level) {
+  if (!meter) return;
+  const peak = level?.peak ?? null;
+  meter.querySelector(".fill").style.width = `${meterPercent(peak)}%`;
+  meter.dataset.zone = meterZone(peak);
+  meter.dataset.fault = String(Boolean(level?.fault));
+}
+
+// The lane pills in the header carry a small bar and turn red on a problem,
+// panel open or not: a lane that died mid-call has to be visible at a glance.
+function renderMeters() {
+  if (state.devices === null) return;
+  for (const lane of ["mic", "far"]) {
+    const health = laneHealth(state, lane);
+    const ui = lanesEl[lane];
+    ui.mini.hidden = health.source === null;
+    paintMeter(ui.mini, health.level);
+    el[lane].dataset.problem = String(health.problem !== null);
+    el[lane].title = health.problem ?? health.source ?? "";
+    if (!audioOpen) continue;
+    paintMeter(ui.meter, health.level);
+    ui.db.textContent = health.level ? `${health.level.peak.toFixed(0)} dBFS` : "";
+    const recommended = state.devices.recommended?.[lane];
+    let note = health.problem;
+    if (note && recommended?.source && recommended.source !== health.source) {
+      note += ` Try ${labelOf(recommended.source)} (${reasonText(recommended.reason)}).`;
+    }
+    if (!note && !health.selected) {
+      note = recommended?.source
+        ? `Not captured. Recommended: ${labelOf(recommended.source)} (${reasonText(recommended.reason)}).`
+        : "Not captured.";
+    } else if (!note && health.selected === "auto") {
+      note = `Following the call: ${labelOf(health.source)}.`;
+    }
+    ui.note.textContent = note ?? "";
+    ui.note.dataset.problem = String(health.problem !== null);
+  }
+  if (!audioOpen) return;
+  for (const item of el.audioSources.children) {
+    paintMeter(item.querySelector(".meter"), state.levels[item.dataset.name]);
+  }
+}
+
+function labelOf(name) {
+  return state.devices?.sources.find((source) => source.name === name)?.label ?? name;
 }
 
 function renderLatency() {
@@ -488,6 +631,23 @@ for (const [button, direction] of [[el.bleedDown, -1], [el.bleedUp, 1]]) {
   button.addEventListener("click", () =>
     send({ type: "bleed.set", ratio: bleedStep(state.bleedRatio, direction) }),
   );
+}
+
+el.audio.addEventListener("click", () => {
+  audioOpen = !audioOpen;
+  send({ type: audioOpen ? "devices.open" : "devices.close" });
+  render();
+});
+el.audioClose.addEventListener("click", () => {
+  audioOpen = false;
+  send({ type: "devices.close" });
+  render();
+});
+for (const lane of ["mic", "far"]) {
+  lanesEl[lane].select.addEventListener("change", (event) => {
+    const value = event.target.value;
+    send({ type: "devices.select", lane, source: value === "" ? null : value });
+  });
 }
 
 el.history.addEventListener("click", () => {

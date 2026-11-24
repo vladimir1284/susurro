@@ -202,6 +202,63 @@ class TestViewModel:
         events = [{"type": "something.new", "payload": 1}]
         assert run_js("return state.session", events) == "idle"
 
+    DEVICES = {
+        "type": "devices",
+        "sources": [
+            {"name": "out.monitor", "label": "Speakers", "kind": "monitor",
+             "default": True, "apps": []},
+            {"name": "bt.monitor", "label": "Headset", "kind": "monitor",
+             "default": False, "apps": ["chrome"]},
+            {"name": "csctek", "label": "CSCTEK", "kind": "input", "default": True,
+             "apps": []},
+            {"name": "fifine", "label": "fifine", "kind": "input", "default": False,
+             "apps": []},
+        ],
+        "lanes": {
+            "mic": {"selected": "csctek", "source": "csctek", "status": "ok"},
+            "far": {"selected": "auto", "source": "bt.monitor", "status": "retrying"},
+        },
+        "recommended": {
+            "mic": {"source": "fifine", "reason": "loudest_input"},
+            "far": {"source": "bt.monitor", "reason": "call_app"},
+        },
+    }
+
+    def test_meter_scale(self, run_js) -> None:
+        assert run_js(
+            "return [-90, -60, -30, -12, 0, 3, null].map(m.meterPercent)", []
+        ) == [0, 0, 50, 80, 100, 100, 0]
+        assert run_js(
+            "return [null, -55, -20, -1].map(m.meterZone)", []
+        ) == ["quiet", "quiet", "ok", "clip"]
+
+    def test_each_lane_is_offered_its_kind_recommended_first(self, run_js) -> None:
+        names = run_js(
+            "return ['mic', 'far'].map((l) => m.sourcesFor(state, l).map((s) => s.name))",
+            [self.DEVICES],
+        )
+        assert names == [["fifine", "csctek"], ["bt.monitor", "out.monitor"]]
+
+    def test_a_microphone_of_zeros_is_a_problem(self, run_js) -> None:
+        # The CSCTEK input of 2026-11-23: 45 minutes of exact zeros, unnoticed.
+        levels = {"type": "levels", "levels": {
+            "csctek": {"peak": -90, "rms": -90, "fault": "zeros"}}}
+        health = run_js("return m.laneHealth(state, 'mic')", [self.DEVICES, levels])
+        assert health["problem"].startswith("digital silence")
+        assert health["level"]["fault"] == "zeros"
+
+    def test_a_lost_source_is_a_problem(self, run_js) -> None:
+        health = run_js("return m.laneHealth(state, 'far')", [self.DEVICES])
+        assert health["status"] == "retrying"
+        assert "reopening" in health["problem"]
+
+    def test_levels_replace_rather_than_merge(self, run_js) -> None:
+        events = [
+            {"type": "levels", "levels": {"a": {"peak": -10, "rms": -20, "fault": None}}},
+            {"type": "levels", "levels": {"b": {"peak": -10, "rms": -20, "fault": None}}},
+        ]
+        assert run_js("return Object.keys(state.levels)", events) == ["b"]
+
 
 @pytest.fixture
 def live_console() -> Iterator[tuple[str, Core]]:
@@ -251,6 +308,8 @@ def _serve(core: Core) -> Iterator[str]:
             port.append(server.sockets[0].getsockname()[1])
             ready.set()
             await shutdown.wait()
+            if core.devices is not None:
+                await core.devices.close()
 
     def run() -> None:
         asyncio.set_event_loop(loop)
@@ -1127,3 +1186,78 @@ class TestBleedControl:
         page.locator("#bleed-down").click()
         expect(page.locator("#bleed-value")).to_have_text("speakers ×1")
         assert core.bleed.ratio == 1.0
+
+
+class TestAudioPanel:
+    """The console against a core that captures devices, with fake sources."""
+
+    @pytest.fixture
+    def audio_console(self) -> Iterator[tuple[str, Core, list[str]]]:
+        import time as _time
+        from array import array
+
+        from core.devices import DeviceManager, parse_inventory
+        from tests.test_devices import CSCTEK_MIC, FIFINE, pactl_output
+
+        core = _core(FIXTURES)
+        opened: list[str] = []
+        loud = array("h", [8000 if i % 2 else -8000 for i in range(320)]).tobytes()
+
+        class Steady:
+            def __init__(self) -> None:
+                self.closed = threading.Event()
+
+            def frames(self):
+                while not self.closed.is_set():
+                    _time.sleep(0.02)
+                    yield loud
+
+            def close(self) -> None:
+                self.closed.set()
+
+        def open_source(name: str) -> Steady:
+            opened.append(name)
+            return Steady()
+
+        core.devices = DeviceManager(
+            sink=core, publish=core.broadcast, open_source=open_source,
+            inventory_reader=lambda: parse_inventory(
+                *pactl_output(inputs=(CSCTEK_MIC, FIFINE))
+            ),
+        )
+        for url in _serve(core):
+            yield url, core, opened
+
+    def test_the_panel_shows_bars_and_picks_a_microphone(
+        self, page: Page, audio_console
+    ) -> None:
+        from tests.test_devices import FIFINE
+
+        url, core, opened = audio_console
+        page.goto(f"{url}/?token={TOKEN}")
+        audio = page.locator("#audio")
+        expect(audio).to_be_visible()
+        expect(page.locator("#audio-panel")).to_be_hidden()
+        audio.click()
+        expect(page.locator("#audio-panel")).to_be_visible()
+        page.locator("#audio-all summary").click()
+        # Every source gets a row with a bar, and the bars move.
+        expect(page.locator("#audio-sources li")).to_have_count(4)
+        expect(page.locator("#audio-sources .meter[data-zone='ok']")).not_to_have_count(0)
+        page.locator("#audio-mic").select_option(FIFINE)
+        expect(page.locator("#lane-mic")).to_have_attribute("data-up", "true")
+        expect(page.locator("#meter-mic")).to_be_visible()
+        expect(page.locator("#audio-meter-mic")).to_have_attribute("data-zone", "ok")
+        # Closing the panel stops metering everything but the lane's source.
+        page.locator("#audio-close").click()
+        expect(page.locator("#audio-panel")).to_be_hidden()
+        page.wait_for_timeout(300)
+        assert set(core.devices._readers) == {FIFINE}
+
+    def test_a_core_without_devices_hides_the_button(
+        self, page: Page, live_console
+    ) -> None:
+        url, _ = live_console
+        page.goto(f"{url}/?token={TOKEN}")
+        expect(page.locator("#session-pill")).to_have_text("idle")
+        expect(page.locator("#audio")).to_be_hidden()

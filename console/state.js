@@ -48,6 +48,14 @@ export const EMPTY = Object.freeze({
   latencies: [],
   recording: false,
   sessions: [],
+  // Audio sources the core captures itself, and what each lane uses, as the
+  // last `devices` event said. Null when the core does not capture devices
+  // (lanes then come from susurro-capture).
+  devices: null,
+  // Latest level per source: { peak, rms, fault } in dBFS. Replaced, not
+  // merged, ten times a second: a source that stopped being metered must not
+  // keep its last bar.
+  levels: {},
   export: null,
   errors: [],
 });
@@ -201,6 +209,15 @@ export function apply(state, event) {
         ttft_ms: event.ttft_ms,
       }));
 
+    case "devices":
+      return {
+        ...state,
+        devices: { sources: event.sources, lanes: event.lanes, recommended: event.recommended },
+      };
+
+    case "levels":
+      return { ...state, levels: event.levels };
+
     case "context":
       return {
         ...state,
@@ -249,4 +266,65 @@ export function medianLatency(state) {
 
 export function isLive(state) {
   return state.session === "live";
+}
+
+// Level bars span this range, in dBFS. Below -60 is silence for any purpose
+// here; speech near -12 sits at four fifths of the bar.
+export const METER_FLOOR_DB = -60;
+export const METER_TARGET_DB = -12;
+
+export function meterPercent(db) {
+  if (db == null || Number.isNaN(db)) return 0;
+  const clamped = Math.min(0, Math.max(METER_FLOOR_DB, db));
+  return Math.round(((clamped - METER_FLOOR_DB) / -METER_FLOOR_DB) * 100);
+}
+
+// How a level reads at a glance: "clip" near full scale, "quiet" under -50
+// (a monitor of an idle sink, or a microphone nobody speaks into), else "ok".
+export function meterZone(db) {
+  if (db == null || db <= -50) return "quiet";
+  if (db >= -3) return "clip";
+  return "ok";
+}
+
+// Sources that suit a lane: inputs for the microphone, monitors for the far
+// side. Sorted so the recommendation comes first, then defaults.
+export function sourcesFor(state, lane) {
+  if (!state.devices) return [];
+  const kind = lane === "mic" ? "input" : "monitor";
+  const recommended = state.devices.recommended?.[lane]?.source;
+  return state.devices.sources
+    .filter((source) => source.kind === kind)
+    .sort((a, b) =>
+      (b.name === recommended) - (a.name === recommended) || (b.default - a.default));
+}
+
+// One lane as the person in the call needs to see it: is it captured, from
+// where, how loud, and is anything wrong. `problem` is a short sentence or null.
+export function laneHealth(state, lane) {
+  const info = state.devices?.lanes?.[lane];
+  if (!info) return { status: "unknown", source: null, level: null, problem: null };
+  const level = info.source ? state.levels[info.source] ?? null : null;
+  let problem = null;
+  if (info.status === "retrying") problem = "source lost; reopening it";
+  else if (info.status === "busy") problem = "held by susurro-capture";
+  else if (level?.fault === "zeros") problem = "digital silence: wrong or dead device?";
+  else if (level?.fault === "dc") problem = "DC offset: broken source, pick another";
+  else if (info.status === "off" && info.selected === "auto") {
+    problem = "nothing to follow: no call is playing";
+  }
+  return { status: info.status, source: info.source, selected: info.selected, level, problem };
+}
+
+const REASONS = Object.freeze({
+  call_app: "the call plays here",
+  default_sink: "system output (no call playing yet)",
+  default_source: "system default, measured",
+  loudest_input: "the default is faulty or missing",
+  unmeasured: "not measured yet",
+  none: "nothing suitable",
+});
+
+export function reasonText(reason) {
+  return REASONS[reason] ?? reason;
 }

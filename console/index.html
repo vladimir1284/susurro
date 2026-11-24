@@ -11,8 +11,14 @@
 <header>
   <h1>Susurro</h1>
   <span class="pill" id="session-pill" data-session="idle">idle</span>
-  <span class="pill" id="lane-mic" data-up="false">mic</span>
-  <span class="pill" id="lane-far" data-up="false">far</span>
+  <span class="lane-group">
+    <span class="pill" id="lane-mic" data-up="false">mic</span>
+    <span class="meter mini" id="meter-mic" hidden><span class="fill"></span></span>
+  </span>
+  <span class="lane-group">
+    <span class="pill" id="lane-far" data-up="false">far</span>
+    <span class="meter mini" id="meter-far" hidden><span class="fill"></span></span>
+  </span>
   <span class="pill" id="recording-pill" hidden>● recording</span>
   <span class="pill" id="latency-pill" hidden></span>
   <span class="pill" id="link-pill" hidden>reconnecting…</span>
@@ -33,7 +39,39 @@
   <button id="edit" type="button" disabled>Edit</button>
   <button id="new" type="button">New</button>
   <button id="history" type="button">History</button>
+  <button id="audio" type="button" hidden>Audio</button>
 </header>
+
+<section id="audio-panel" aria-label="Audio devices" hidden>
+  <div class="row">
+    <strong>Audio</strong>
+    <span class="hint-text">Speak, and play something from the call: each bar should move.</span>
+    <span class="spacer"></span>
+    <button id="audio-close" type="button">Close</button>
+  </div>
+  <div class="audio-lane" data-lane="mic">
+    <label for="audio-mic">Your microphone <span class="muted">(mic)</span></label>
+    <div class="row">
+      <select id="audio-mic"></select>
+      <span class="meter" id="audio-meter-mic"><span class="fill"></span><span class="target"></span></span>
+      <span class="db" id="audio-db-mic"></span>
+    </div>
+    <p class="lane-note" id="audio-note-mic"></p>
+  </div>
+  <div class="audio-lane" data-lane="far">
+    <label for="audio-far">The call <span class="muted">(far: what your speakers or headset play)</span></label>
+    <div class="row">
+      <select id="audio-far"></select>
+      <span class="meter" id="audio-meter-far"><span class="fill"></span><span class="target"></span></span>
+      <span class="db" id="audio-db-far"></span>
+    </div>
+    <p class="lane-note" id="audio-note-far"></p>
+  </div>
+  <details id="audio-all">
+    <summary>All sources</summary>
+    <ul id="audio-sources"></ul>
+  </details>
+</section>
 
 <section id="history-panel" aria-label="Recorded sessions" hidden>
   <div class="row">
