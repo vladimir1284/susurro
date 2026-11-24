@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from core.bleed import BleedGate
+from core.devices import DeviceManager, pulse_available
 from core.llm.base import Assistant, HintGenerator
 from core.server import CONSOLE_ROOT, DEFAULT_PORT, Core, load_config, run
 from core.session import memory
@@ -112,6 +113,26 @@ def build_assistant(config: dict[str, Any]) -> Assistant | None:
     if not isinstance(generator, Assistant):
         raise SystemExit(f"the [assistant] backend {settings.get('backend')!r} cannot answer")
     return generator
+
+
+def build_devices(section: dict[str, Any], core: Core) -> DeviceManager | None:
+    """The core captures this machine's devices unless told not to.
+
+    On by default where a PulseAudio-compatible server answers: picking the
+    microphone and seeing its level in the console is what stops the failures
+    of 2026-11-23 (a dead lane nobody noticed, a microphone of exact zeros).
+    Nothing is opened until a console asks, or ``mic``/``far`` name a source.
+    """
+    if not section.get("local", True):
+        return None
+    if not pulse_available():
+        log.info("no PulseAudio-compatible server: lanes come from susurro-capture only")
+        return None
+    initial = {lane: section.get(lane) or None for lane in ("mic", "far")}
+    for lane, choice in initial.items():
+        if choice == "auto" and lane != "far":
+            raise SystemExit("[capture] mic cannot be \"auto\"; name a source")
+    return DeviceManager(sink=core, publish=core.broadcast, initial=initial)
 
 
 def build_memory(config: dict[str, Any]) -> ConversationMemory:
@@ -247,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
             config.get("vad", {}).get("speculate_skip_while_user_speaks", False)
         ),
     )
+
+    core.devices = build_devices(config.get("capture", {}), core)
 
     url = f"http://{settings['host']}:{settings['port']}/?token={token}"
     print(f"console: {url}")

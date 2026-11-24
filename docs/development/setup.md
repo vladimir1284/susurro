@@ -85,6 +85,7 @@ exist.
 | `[vad] backend` | `silero`, `energy`, `off` | `off` leaves hints manual. |
 | `[llm] backend` | `fake`, `openai` | `openai` means any OpenAI-compatible server — `llama.cpp`, Ollama, vLLM, LM Studio. |
 | `[assistant]` | absent, or `[llm]`'s keys | Typed questions and their notes. Absent, the `[llm]` model does both. Present, it starts from `[llm]` and overrides what it sets. |
+| `[capture] local` | `true`, `false` | On by default where PulseAudio answers: the core captures this machine's devices and the console picks them. `mic`/`far` name a source to open at start; `far = "auto"` follows the browser's sink. |
 
 Install only what you use: `.[core]` alone gives you the fakes, which is enough to work on
 the console, the protocol or the capture client.

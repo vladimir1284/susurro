@@ -32,6 +32,7 @@ from websockets.http11 import Response
 from core import protocol as p
 from core.audio import DecodeError, LaneDecoder
 from core.bleed import BleedGate
+from core.devices import DeviceError, DeviceManager, LaneBusy
 from core.llm.base import (
     AskContext,
     Assistant,
@@ -232,6 +233,10 @@ class Core:
     compact_retry_s: float = COMPACT_RETRY_S
     #: Monotonic seconds. Injectable so tests can move time without sleeping.
     clock: Callable[[], float] = time.monotonic
+    #: Devices the core captures itself (``core.devices``). ``None`` when this
+    #: machine has no PulseAudio-compatible server, or capture is configured
+    #: off: lanes then come only from ``susurro-capture``.
+    devices: DeviceManager | None = None
 
     state: SessionState = field(default_factory=SessionState)
     decoder: LaneDecoder = field(default_factory=LaneDecoder, init=False)
@@ -285,6 +290,10 @@ class Core:
     _compact_retry_at: float = field(default=0.0, init=False)
     #: A failing summarizer is reported once, not on every retry.
     _compact_failure_reported: bool = field(default=False, init=False)
+    #: Lanes fed by ``devices``: each one's recognition queue and worker.
+    _local_lanes: dict[str, tuple[asyncio.Queue[_Work | None], asyncio.Task[None]]] = field(
+        default_factory=dict, init=False
+    )
 
     # -- auth --------------------------------------------------------------- #
 
@@ -336,6 +345,14 @@ class Core:
                 "configuration"
             )
         return self.history
+
+    def require_devices(self) -> DeviceManager:
+        if self.devices is None:
+            raise DeviceError(
+                "this core does not capture devices itself: no PulseAudio-compatible "
+                "server here, or [capture] local = false. Use susurro-capture."
+            )
+        return self.devices
 
     def sessions_event(self) -> str:
         enabled = self.history is not None and self.history.enabled
@@ -454,8 +471,7 @@ class Core:
         # websocket library stopped answering pings with it, and a recorded call
         # lost both lanes to a keepalive timeout while the model server was
         # merely behind.
-        pending: asyncio.Queue[_Work | None] = asyncio.Queue()
-        worker = asyncio.create_task(self._recognize_lane(lane, pending))
+        pending, worker = self._open_lane_queue(lane)
         try:
             async for message in connection:
                 if isinstance(message, str):
@@ -479,32 +495,80 @@ class Core:
                     # One corrupt packet is not worth dropping the lane for.
                     await connection.send(p.error(exc.code, str(exc)))
                     continue
-                # Stamped here, on arrival, not when the worker gets to it: a
-                # backlog must not shift the audio's place on the timeline.
-                # The bleed gate and voice activity run here too, on arrival
-                # (AUDIT D6): behind a slow decode they would judge frames
-                # that are already seconds old. Only what the recognizer
-                # should hear is queued.
-                try:
-                    for work in await self.admit(lane, pcm, self.stamp(lane)):
-                        pending.put_nowait(work)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:  # noqa: BLE001 - one bad frame must not end the lane
-                    log.exception("lane %s: audio admission failed", lane)
+                await self._ingest(lane, pending, pcm)
         except websockets.exceptions.ConnectionClosed:
             pass
         finally:
-            # What was already received is still transcribed before the lane is
-            # closed out; the worker finishes it, then ends on the sentinel.
-            pending.put_nowait(None)
-            await worker
-            for segment in await self.flush_lane(lane):
-                await self.emit_segment(segment)
-            self._preroll.pop(lane, None)
-            self.state.lane_down(lane)
-            await self.broadcast(self.state_event())
+            await self._close_lane_queue(lane, pending, worker)
             log.info("lane %s disconnected", lane)
+            if self.devices is not None:
+                await self.devices.lane_released(lane)
+
+    # -- lane plumbing, shared by capture clients and local devices ------------ #
+
+    def _open_lane_queue(
+        self, lane: p.Lane
+    ) -> tuple[asyncio.Queue[_Work | None], asyncio.Task[None]]:
+        pending: asyncio.Queue[_Work | None] = asyncio.Queue()
+        return pending, asyncio.create_task(self._recognize_lane(lane, pending))
+
+    async def _ingest(
+        self, lane: p.Lane, pending: asyncio.Queue[_Work | None], pcm: bytes
+    ) -> None:
+        """Admit one decoded frame and queue what the recognizer should do.
+
+        Stamped here, on arrival, not when the worker gets to it: a backlog
+        must not shift the audio's place on the timeline. The bleed gate and
+        voice activity run here too, on arrival (AUDIT D6): behind a slow
+        decode they would judge frames that are already seconds old.
+        """
+        try:
+            for work in await self.admit(lane, pcm, self.stamp(lane)):
+                pending.put_nowait(work)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - one bad frame must not end the lane
+            log.exception("lane %s: audio admission failed", lane)
+
+    async def _close_lane_queue(
+        self,
+        lane: p.Lane,
+        pending: asyncio.Queue[_Work | None],
+        worker: asyncio.Task[None],
+    ) -> None:
+        # What was already received is still transcribed before the lane is
+        # closed out; the worker finishes it, then ends on the sentinel.
+        pending.put_nowait(None)
+        await worker
+        for segment in await self.flush_lane(lane):
+            await self.emit_segment(segment)
+        self._preroll.pop(lane, None)
+        self.state.lane_down(lane)
+        await self.broadcast(self.state_event())
+
+    async def local_lane_open(self, lane: str) -> None:
+        """A device opened for ``lane`` by ``devices``. Raises LaneBusy."""
+        try:
+            self.state.lane_up(lane)  # type: ignore[arg-type]
+        except TransitionError as exc:
+            raise LaneBusy(str(exc)) from exc
+        self._local_lanes[lane] = self._open_lane_queue(lane)  # type: ignore[arg-type]
+        await self.broadcast(self.state_event())
+        log.info("lane %s open on a local device", lane)
+
+    async def local_lane_frame(self, lane: str, pcm: bytes) -> None:
+        queued = self._local_lanes.get(lane)
+        if queued is None or not self.state.accepts_audio:
+            # As for a capture client: nothing is buffered before session.start.
+            return
+        await self._ingest(lane, queued[0], pcm)  # type: ignore[arg-type]
+
+    async def local_lane_close(self, lane: str) -> None:
+        queued = self._local_lanes.pop(lane, None)
+        if queued is None:
+            return
+        await self._close_lane_queue(lane, *queued)  # type: ignore[arg-type]
+        log.info("lane %s closed on its local device", lane)
 
     async def _recognize_lane(
         self, lane: p.Lane, pending: asyncio.Queue[_Work | None]
@@ -705,6 +769,8 @@ class Core:
         asks = [dataclasses.replace(ask) for ask in self._asks]
         await connection.send(self.profiles_event())
         await connection.send(self.state_event())
+        if self.devices is not None:
+            await connection.send(self.devices.devices_event())
         if self.state.phase is SessionPhase.LIVE:
             # A phone whose screen locked mid-call used to come back blank.
             for segment in finals:
@@ -748,6 +814,8 @@ class Core:
             pass
         finally:
             self.consoles.discard(connection)
+            if self.devices is not None:
+                await self.devices.unwatch(connection)
 
     async def dispatch(self, command: Any, connection: ServerConnection) -> None:
         try:
@@ -813,6 +881,18 @@ class Core:
                 case p.AskCancel(ask_id=ask_id):
                     await self.cancel_ask(ask_id)
                     return
+                case p.DevicesOpen():
+                    await self.require_devices().watch(connection)
+                    return
+                case p.DevicesClose():
+                    await self.require_devices().unwatch(connection)
+                    return
+                case p.DevicesSelect(lane=lane, source=source):
+                    # Allowed live: changing device mid-call without losing the
+                    # session is the point (2026-11-23).
+                    await self.require_devices().select(lane, source)
+                    log.info("lane %s set to %s from the console", lane, source)
+                    return
                 case p.BleedSet(ratio=ratio):
                     # Allowed live: that is when the far voice shows up in the
                     # user's lane. Frames already decoded stay as they are.
@@ -821,7 +901,9 @@ class Core:
                     else:
                         self.bleed.ratio = ratio
                     log.info("bleed ratio set to %g from the console", ratio)
-        except (TransitionError, ProfileError, HistoryError, AskUnavailable) as exc:
+        except (
+            TransitionError, ProfileError, HistoryError, AskUnavailable, DeviceError
+        ) as exc:
             await connection.send(p.error(exc.code, str(exc)))
             return
         await self.broadcast(self.state_event())
@@ -1485,7 +1567,13 @@ async def run(
 ) -> None:
     async with serve_core(core, host, port, console_root):
         log.info("listening on ws://%s:%d", host, port)
-        await asyncio.Future()
+        if core.devices is not None:
+            await core.devices.start()
+        try:
+            await asyncio.Future()
+        finally:
+            if core.devices is not None:
+                await core.devices.close()
 
 
 def load_config(path: Path | None) -> dict[str, Any]:

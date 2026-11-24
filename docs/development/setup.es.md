@@ -87,6 +87,7 @@ haya.
 | `[vad] backend` | `silero`, `energy`, `off` | `off` deja las sugerencias manuales. |
 | `[llm] backend` | `fake`, `openai` | `openai` es cualquier servidor compatible con OpenAI: `llama.cpp`, Ollama, vLLM, LM Studio. |
 | `[assistant]` | ausente, o las claves de `[llm]` | Preguntas escritas y sus notas. Ausente, el modelo de `[llm]` hace las dos cosas. Presente, parte de `[llm]` y sobrescribe lo que fija. |
+| `[capture] local` | `true`, `false` | Activo por defecto donde responde PulseAudio: el núcleo captura los dispositivos de esta máquina y la consola los elige. `mic`/`far` nombran una fuente que se abre al arrancar; `far = "auto"` sigue al sink del navegador. |
 
 Instala solo lo que uses: `.[core]` a secas te da los fakes, que bastan para trabajar en la
 consola, el protocolo o el cliente de captura.

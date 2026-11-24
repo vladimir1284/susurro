@@ -428,6 +428,30 @@ def state(
     )
 
 
+def devices(
+    sources: list[dict[str, Any]],
+    lanes: dict[str, dict[str, Any]],
+    recommended: dict[str, dict[str, Any]],
+) -> str:
+    """The audio sources the core can capture, and what each lane uses.
+
+    Sent when a console connects, when it opens the device panel, and whenever
+    a selection, a source's health or the device list changes. Only sent by a
+    core that captures devices itself (see ``core.devices``).
+    """
+    unknown = (set(lanes) | set(recommended)) - LANES
+    if unknown:
+        raise MalformedMessage(f"unknown lane(s) {sorted(unknown)}")
+    return json.dumps(
+        {"type": "devices", "sources": sources, "lanes": lanes, "recommended": recommended}
+    )
+
+
+def levels(entries: dict[str, dict[str, Any]]) -> str:
+    """Peak and RMS in dBFS per metered source, ten times a second."""
+    return json.dumps({"type": "levels", "levels": entries})
+
+
 def error(code: str, detail: str) -> str:
     return json.dumps({"type": "error", "code": code, "detail": detail})
 
@@ -478,6 +502,29 @@ class BleedSet:
     """
 
     ratio: float
+
+
+@dataclass(frozen=True, slots=True)
+class DevicesOpen:
+    """The console shows its device panel: meter every source until closed."""
+
+
+@dataclass(frozen=True, slots=True)
+class DevicesClose:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class DevicesSelect:
+    """Capture a lane from a source, mid-call included.
+
+    ``source`` is a source name from the ``devices`` event, ``"auto"`` (far
+    lane only: the monitor of the sink the call plays through, followed when
+    it moves), or ``None`` to stop capturing that lane here.
+    """
+
+    lane: Lane
+    source: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -555,6 +602,9 @@ ConsoleCommand = (
     | AskRequest
     | AskCancel
     | BleedSet
+    | DevicesOpen
+    | DevicesClose
+    | DevicesSelect
     | SessionConfig
     | SessionStart
     | SessionStop
@@ -577,6 +627,9 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "ask.request": frozenset({"type", "question"}),
     "ask.cancel": frozenset({"type", "ask_id"}),
     "bleed.set": frozenset({"type", "ratio"}),
+    "devices.open": frozenset({"type"}),
+    "devices.close": frozenset({"type"}),
+    "devices.select": frozenset({"type", "lane", "source"}),
     "session.config": frozenset({"type", "profile_id", "language", "mode"}),
     "session.start": frozenset({"type"}),
     "session.stop": frozenset({"type"}),
@@ -632,6 +685,20 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
         if not 0 <= ratio <= MAX_BLEED_RATIO:
             raise MalformedMessage(f"ratio must be between 0 and {MAX_BLEED_RATIO:g}")
         return BleedSet(ratio=float(ratio))
+    if kind == "devices.open":
+        return DevicesOpen()
+    if kind == "devices.close":
+        return DevicesClose()
+    if kind == "devices.select":
+        lane = _require_choice(obj, "lane", LANES)
+        if "source" not in obj:
+            raise MalformedMessage("missing required field 'source'")
+        source = obj["source"]
+        if source is not None and (not isinstance(source, str) or not source.strip()):
+            raise MalformedMessage("source must be a source name, \"auto\" or null")
+        if source == "auto" and lane != "far":
+            raise MalformedMessage("only the far lane can be \"auto\"")
+        return DevicesSelect(lane=lane, source=source)  # type: ignore[arg-type]
     if kind == "session.config":
         profile_id = _require(obj, "profile_id", str)
         if not profile_id:

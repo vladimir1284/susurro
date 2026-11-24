@@ -157,6 +157,50 @@ Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
 ```
 
+## Dispositivos de audio
+
+Cuando el núcleo corre en la máquina que tiene el micrófono y la reunión, puede capturar él
+mismo los dos carriles (`core.devices`, activo por defecto donde responde un servidor
+compatible con PulseAudio; `[capture] local = false` lo apaga). La consola elige entonces
+la fuente de cada carril, ve el nivel en vivo de cada fuente y cambia de dispositivo a mitad
+de llamada sin detener la sesión. `susurro-capture` sigue siendo la vía para un replay, o
+para un carril capturado en otra máquina; un carril que ocupa aparece aquí como `busy` y se
+toma cuando se desconecta.
+
+```json
+{"type":"devices.open"}
+{"type":"devices.close"}
+{"type":"devices.select","lane":"mic","source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo"}
+{"type":"devices.select","lane":"far","source":"auto"}
+{"type":"devices","sources":[{"name":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","label":"fifine Microphone","kind":"input","default":false,"apps":[]},{"name":"bluez_sink.41_42.a2dp_sink.monitor","label":"Monitor of headset","kind":"monitor","default":false,"apps":["chrome"]}],"lanes":{"mic":{"selected":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","status":"ok"},"far":{"selected":"auto","source":"bluez_sink.41_42.a2dp_sink.monitor","status":"ok"}},"recommended":{"mic":{"source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","reason":"loudest_input"},"far":{"source":"bluez_sink.41_42.a2dp_sink.monitor","reason":"call_app"}}}
+{"type":"levels","levels":{"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo":{"peak":-18.2,"rms":-37.5,"fault":null}}}
+```
+
+`devices.open` mide todas las fuentes hasta `devices.close` o hasta que la consola se
+desconecta; sin él solo están abiertas las fuentes que usa un carril, así que un núcleo en
+reposo no tiene abiertos todos los micrófonos de la máquina. `devices` se envía al
+conectar, con `devices.open` y cada vez que cambia una selección, la salud de una fuente o
+la lista de dispositivos. `levels` llega diez veces por segundo mientras se mide algo: pico
+y RMS en dBFS desde el anterior, con suelo en `-90`.
+
+`devices.select` acepta un nombre de fuente, `null` para dejar de capturar ese carril aquí,
+o `"auto"` solo para el carril far: el monitor del sink por el que suena un navegador o una
+aplicación de llamadas, seguido cuando cambia (unos auriculares Bluetooth que se conectan o
+se caen). El `status` de un carril es `ok`, `retrying` (su fuente terminó o falló y se está
+reabriendo, con espera creciente: un carril nunca muere en silencio), `busy` (lo ocupa un
+cliente de captura) u `off`.
+
+`fault` señala lo que se vio en dispositivos reales: `zeros` es una entrada que lleva dos
+segundos entregando silencio digital exacto (un micrófono real siempre tiene ruido de
+fondo; los monitores quedan exentos, un sink en reposo está en silencio), `dc` un
+desplazamiento medio por encima del 5 % del fondo de escala.
+
+`recommended.*.reason` dice cuánto fiarse de la sugerencia: `call_app` (el sink por el que
+suena una llamada), `default_sink`, `default_source` (la entrada por defecto del sistema,
+medida y sana), `loudest_input` (la de por defecto falla o no está), `unmeasured` (una
+suposición: abre el panel para medir), `none`. Entre dos micrófonos que funcionan, nada aquí
+sabe en cuál habla el usuario; la barra de nivel es cómo lo comprueba.
+
 ## Sesiones grabadas
 
 **Apagado por defecto.** El argumento de este proyecto es que una conversación se queda en
@@ -244,6 +288,7 @@ suite.
 | `malformed_frame` | Una trama binaria era demasiado corta, tenía marca de tiempo fuera de rango, o carga vacía o excesiva. |
 | `decode_failed` | Un paquete Opus no se pudo decodificar. Un paquete malo se reporta y se omite; el carril sigue en pie. |
 | `lane_busy` | Ya hay algo conectado en ese carril. |
+| `device_error` | Un comando de dispositivos llegó a un núcleo que no captura dispositivos, nombró una fuente que no existe o pidió `auto` para el carril mic. |
 | `bad_transition` | Llegó un comando en una fase de sesión que no lo permite: una sugerencia sin sesión en vivo, `session.config` estando en vivo. |
 | `bad_request` | Un perfil falta, es inválido, o no concuerda con el `session.config` que lo nombró. |
 | `llm_unavailable` | El servidor del modelo no respondió al arrancar la sesión. La transcripción sigue funcionando; las sugerencias no, hasta que vuelva. |

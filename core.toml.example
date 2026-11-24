@@ -94,3 +94,13 @@ memory_literal_cap_chars = 16000
 # base_url = "http://127.0.0.1:8082"
 # model = "local"
 # temperature = 0.3
+
+# Audio devices captured by the core itself, on the machine it runs on. On by
+# default where PulseAudio (or PipeWire's PulseAudio layer) answers; the console
+# picks each lane's source and shows its level. Name a source here to open it at
+# start (`pactl list short sources`); far = "auto" follows the sink the browser
+# plays through. local = false leaves lanes to susurro-capture only.
+[capture]
+local = true
+# mic = "alsa_input.usb-...analog-stereo"
+# far = "auto"

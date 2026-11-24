@@ -153,6 +153,47 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
 ```
 
+## Audio devices
+
+When the core runs on the machine with the microphone and the meeting, it can capture
+both lanes itself (`core.devices`, on by default where a PulseAudio-compatible server
+answers; `[capture] local = false` turns it off). The console then picks each lane's source,
+sees a live level for every source, and changes device mid-call without stopping the
+session. `susurro-capture` is still how a replay, or a lane captured on another machine,
+reaches the core; a lane it holds is reported `busy` here and taken over when it
+disconnects.
+
+```json
+{"type":"devices.open"}
+{"type":"devices.close"}
+{"type":"devices.select","lane":"mic","source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo"}
+{"type":"devices.select","lane":"far","source":"auto"}
+{"type":"devices","sources":[{"name":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","label":"fifine Microphone","kind":"input","default":false,"apps":[]},{"name":"bluez_sink.41_42.a2dp_sink.monitor","label":"Monitor of headset","kind":"monitor","default":false,"apps":["chrome"]}],"lanes":{"mic":{"selected":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","status":"ok"},"far":{"selected":"auto","source":"bluez_sink.41_42.a2dp_sink.monitor","status":"ok"}},"recommended":{"mic":{"source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","reason":"loudest_input"},"far":{"source":"bluez_sink.41_42.a2dp_sink.monitor","reason":"call_app"}}}
+{"type":"levels","levels":{"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo":{"peak":-18.2,"rms":-37.5,"fault":null}}}
+```
+
+`devices.open` meters every source until `devices.close` or the console disconnects; without
+it only the sources a lane uses are open, so an idle core does not hold every microphone on
+the machine. `devices` is sent on connecting, on `devices.open`, and whenever a selection,
+a source's health or the device list changes. `levels` arrives ten times a second while
+anything is metered: peak and RMS in dBFS since the previous one, floor `-90`.
+
+`devices.select` takes a source name, `null` to stop capturing that lane here, or `"auto"`
+for the far lane only: the monitor of the sink a browser or call application plays through,
+followed when it moves (a Bluetooth headset connecting or dropping). A lane's `status` is
+`ok`, `retrying` (its source ended or failed and is being reopened, with backoff — a lane
+never dies in silence), `busy` (held by a capture client) or `off`.
+
+`fault` flags what was seen on real devices: `zeros` is an input that has delivered exact
+digital silence for two seconds (a real microphone always has a noise floor; monitors are
+exempt, an idle sink is silent), `dc` a mean offset above 5 % of full scale.
+
+`recommended.*.reason` says how much to trust the suggestion: `call_app` (the sink a call
+plays through), `default_sink`, `default_source` (the system default input, measured and
+healthy), `loudest_input` (the default is faulty or missing), `unmeasured` (a guess: open
+the panel to measure), `none`. Between two working microphones nothing here knows which one
+the user speaks into; the level bar is how they check.
+
 ## Recorded sessions
 
 **Off by default.** This project's argument is that a conversation stays on machines you
@@ -236,6 +277,7 @@ the suite.
 | `malformed_frame` | A binary frame was too short, had an out-of-range timestamp, or an empty or oversized payload. |
 | `decode_failed` | An Opus packet would not decode. One bad packet is reported and skipped; the lane stays up. |
 | `lane_busy` | Something is already connected on that lane. |
+| `device_error` | A device command reached a core that does not capture devices itself, named a source that does not exist, or asked for `auto` on the mic lane. |
 | `bad_transition` | A command arrived in a session phase that does not allow it — a hint with no live session, `session.config` while live. |
 | `bad_request` | A profile is missing, invalid, or disagrees with the `session.config` that named it. |
 | `llm_unavailable` | The model server did not answer when the session started. Transcription still works; hints will not until it is back. |
