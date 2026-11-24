@@ -126,6 +126,9 @@ def analyze(mic: np.ndarray, far: np.ndarray, *, setup: str, minutes: float,
         elif peak < 10 ** (-30 / 20):
             out.append(Finding("warn", f"{name} is very quiet (peak {_db(peak):.0f} dBFS): "
                                "raise the input gain so speech peaks near -12 dBFS"))
+        if len(x) and abs(float(x.mean())) > 0.05:
+            out.append(Finding("error", f"{name} has a DC offset of {abs(float(x.mean())):.0%} of full "
+                               "scale: the source is broken, use another one"))
         clipped = float((np.abs(x) > 0.99).mean())
         if clipped > 0.001:
             out.append(Finding("error", f"{name} clips ({clipped:.2%} of samples): lower the gain"))
@@ -201,8 +204,8 @@ def parec_cmd(device: str) -> list[str]:
             "--channels=1", "--raw"]
 
 
-def level_check(mic_dev: str, far_dev: str, seconds: float = 4.0) -> tuple[float, float]:
-    """Peak dBFS of each lane over a few seconds."""
+def level_check(mic_dev: str, far_dev: str, seconds: float = 4.0) -> list[tuple[float, float]]:
+    """(peak dBFS, DC offset as a fraction of full scale) of each lane over a few seconds."""
     procs = [subprocess.Popen(parec_cmd(d), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
              for d in (mic_dev, far_dev)]
     time.sleep(seconds)
@@ -211,9 +214,9 @@ def level_check(mic_dev: str, far_dev: str, seconds: float = 4.0) -> tuple[float
         p.terminate()
         raw = p.stdout.read() if p.stdout else b""
         a = np.frombuffer(raw[: len(raw) // 2 * 2], dtype="<i2").astype(np.float64) / 32768.0
-        peaks.append(_db(float(np.abs(a).max())) if len(a) else -120.0)
+        peaks.append((_db(float(np.abs(a).max())), abs(float(a.mean()))) if len(a) else (-120.0, 0.0))
         p.wait()
-    return peaks[0], peaks[1]
+    return peaks
 
 
 # --------------------------------------------------------------------------- recording
@@ -338,8 +341,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.skip_level_check:
         input("\nLevel check: 4 s. Talk, and have the far side talk or play audio. Enter to start. ")
-        pm, pf = level_check(mic_dev, far_dev)
+        (pm, dm), (pf, df) = level_check(mic_dev, far_dev)
         print(f"  mic peak {pm:.0f} dBFS, far peak {pf:.0f} dBFS (aim for about -12; below -40 is wrong)")
+        for name, dc in (("mic", dm), ("far", df)):
+            if dc > 0.05:
+                print(f"  ERROR: {name} has a DC offset of {dc:.0%} of full scale: that source is "
+                      "broken (a webcam mic did this). Pick another with --mic / --far.")
+                return 1
         quiet = pm < -50 or pf < -50
         if quiet and input("  A lane is nearly silent. Continue anyway? [y/N] ").strip().lower() != "y":
             return 1

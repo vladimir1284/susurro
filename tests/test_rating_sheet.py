@@ -92,3 +92,14 @@ def test_a_rating_outside_0_to_2_is_refused(tmp_path: Path) -> None:
         writer.writerows(rows)
     with pytest.raises(SystemExit):
         summarize(sheet, key)
+
+
+def test_max_per_file_caps_each_file_and_is_reproducible(tmp_path: Path) -> None:
+    many = result(tmp_path / "many.json", [hint(f"h{i}", f"q{i}") for i in range(20)])
+    few = result(tmp_path / "few.json", [hint("only", "qq")])
+    picks = []
+    for run in ("a", "b"):
+        sheet = tmp_path / f"{run}.csv"
+        assert build([many, few], sheet, tmp_path / f"{run}.json", seed=4, max_per_file=5) == 6
+        picks.append(sorted(row["hint"] for row in csv.DictReader(sheet.open())))
+    assert picks[0] == picks[1]

@@ -46,6 +46,14 @@ def test_good_headphone_take_is_kept():
     assert rc.verdict(f) == "KEEP", f
 
 
+def test_dc_offset_lane_is_rejected():
+    # The webcam mic source of the 2026-11-18 take: signal riding at ~87 % of full scale.
+    mic, far = alternating(300, "headphones")
+    f = rc.analyze(np.clip(mic * 0.1 + 0.87, -1, 1), far, setup="headphones", minutes=5, scripted=True)
+    assert rc.verdict(f) == "RE-RECORD"
+    assert any("DC offset" in t for t in levels(f, "error"))
+
+
 def test_silent_far_lane_is_rejected():
     mic, far = alternating(300, "headphones")
     f = rc.analyze(mic, np.zeros_like(far), setup="headphones", minutes=5, scripted=True)

@@ -26,7 +26,8 @@ from pathlib import Path
 FIELDS = ["id", "question", "hint", "rating"]
 
 
-def build(results: list[Path], sheet: Path, key: Path, seed: int = 0) -> int:
+def build(results: list[Path], sheet: Path, key: Path, seed: int = 0,
+          max_per_file: int | None = None) -> int:
     rows: list[dict] = []
     sources: dict[str, str] = {}
     for path in results:
@@ -36,13 +37,19 @@ def build(results: list[Path], sheet: Path, key: Path, seed: int = 0) -> int:
                 f"{path} has no hint texts: it predates them or was run without "
                 "--hints-url"
             )
+        taken: list[dict] = []
         for index, record in enumerate(data["hints"]):
             if record.get("reason") != "complete" or not record.get("text", "").strip():
                 continue  # a cut-off hint is not what the user would have read
             ident = f"{path.stem}#{index}"
             sources[ident] = path.stem
-            rows.append({"ident": ident, "question": " / ".join(record.get("context", [])),
-                         "hint": record["text"].strip()})
+            taken.append({"ident": ident, "question": " / ".join(record.get("context", [])),
+                          "hint": record["text"].strip()})
+        if max_per_file is not None and len(taken) > max_per_file:
+            # Seeded per file so the pick is reproducible and does not depend on
+            # which other files are on the sheet.
+            taken = random.Random(f"{seed}:{path.stem}").sample(taken, max_per_file)
+        rows.extend(taken)
     random.Random(seed).shuffle(rows)
     key_map: dict[str, str] = {}
     with sheet.open("w", newline="", encoding="utf-8") as handle:
@@ -88,13 +95,14 @@ def main(argv: list[str] | None = None) -> int:
     make.add_argument("--sheet", type=Path, required=True)
     make.add_argument("--key", type=Path, required=True)
     make.add_argument("--seed", type=int, default=0)
+    make.add_argument("--max-per-file", type=int, help="rate at most this many hints per file")
     read = sub.add_parser("summarize")
     read.add_argument("--sheet", type=Path, required=True)
     read.add_argument("--key", type=Path, required=True)
     args = parser.parse_args(argv)
 
     if args.command == "build":
-        count = build(args.results, args.sheet, args.key, args.seed)
+        count = build(args.results, args.sheet, args.key, args.seed, args.max_per_file)
         print(f"{count} hints to rate in {args.sheet}; keep {args.key} away from the rater")
     else:
         for source, entry in sorted(summarize(args.sheet, args.key).items()):
