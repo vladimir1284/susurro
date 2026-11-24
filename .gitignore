@@ -32,6 +32,9 @@ bench/results/*.json
 
 # Real personal profiles used as a local test bank. Never committed.
 tests/fixtures/profiles/local/
+# The core's default profile directory ([session] profiles): real meeting
+# preparations, private by nature.
+profiles/
 
 # Local configuration; holds the shared token
 core.toml
