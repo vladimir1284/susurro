@@ -79,6 +79,7 @@ plugins:
             Roadmap: Hoja de ruta
             Hardware: Hardware
             Getting started: Primeros pasos
+            Models: Modelos
             Setup: Puesta en marcha
             Documentation: Documentación
             M0 runbook: Runbook de M0
@@ -88,6 +89,7 @@ plugins:
 nav:
   - Susurro: index.md
   - Getting started: guides/getting-started.md
+  - Models: guides/models.md
   - Architecture:
       - Overview: architecture/overview.md
       - Audio pipeline: architecture/audio.md

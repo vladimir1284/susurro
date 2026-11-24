@@ -7,17 +7,20 @@ Lee [Hardware](../hardware.md) primero si no tienes claro que tu máquina pueda 
 En corto: Apple Silicon con 16 GB, o un equipo x86 con 8 GB de VRAM. Por debajo de eso, el
 modelo de voz y el de lenguaje no se mantienen residentes a la vez.
 
-!!! warning "Nada de esto está medido todavía"
-    Estas instrucciones funcionan. Si funcionan *lo bastante rápido* en tu hardware es lo
-    que [M0](../roadmap.md#m0-benchmark) existe para responder, y no se ha ejecutado. Si
-    las sugerencias llegan tarde para servir, eso es lo que hay que medir antes de cambiar
-    cualquier otra cosa.
+!!! warning "Medido en una sola máquina"
+    Estas instrucciones funcionan. Si funcionan *lo bastante rápido* se ha medido en una
+    máquina, el Mac mini de referencia, con los modelos de [Modelos](models.md). En
+    cualquier otra, si las sugerencias llegan tarde para servir, eso es lo que hay que
+    medir antes de cambiar cualquier otra cosa.
 
 ## 1. Pruébalo sin ningún modelo
 
 Haz esto primero, incluso si tienes el hardware. Cuesta dos minutos, demuestra que la
 fontanería funciona, y significa que un problema posterior es un problema de modelo y no
 un misterio.
+
+Necesitas Python 3.11 o posterior y la biblioteca Opus, a la que se enlaza el decodificador
+de audio: `sudo apt-get install libopus0` en Debian o Ubuntu, `brew install opus` en macOS.
 
 ```bash
 git clone https://github.com/vladimir1284/susurro
@@ -67,7 +70,9 @@ llama-server -m <modelo>.gguf -c 16384 --port 8080 --reasoning off    # llama.cp
 mlx_lm.server --model <repo> --port 8080             # MLX, Apple Silicon
 ```
 
-Un modelo de 8B cuantizado a 4 bits es el techo en una máquina de 16 GB; el porqué está en
+Qué modelo, con qué opciones, está en [Modelos](models.md): el montaje medido es
+gemma-4-E2B con `llama-server`, y `--reasoning off` no es opcional. Un modelo de 8B
+cuantizado a 4 bits es el techo en una máquina de 16 GB; el porqué está en
 [Inferencia](../architecture/inference.md#la-restriccion-que-manda-es-la-memoria).
 
 ## 3. Configura el núcleo
@@ -77,9 +82,13 @@ cp core.toml.example core.toml
 python3 -c "import secrets; print(secrets.token_urlsafe(16))"   # un token
 ```
 
-Edita `core.toml`: pon el token, pon `[stt] backend = "whisper"` y
-`[llm] backend = "openai"`, y comprueba que `[llm] base_url` coincide con el servidor que
-arrancaste.
+Edita `core.toml`: pon el token, pon `[stt] backend` (`"whisper"`, o `"whispercpp"` con su
+`base_url`) y `[llm] backend = "openai"`, y comprueba que `[llm] base_url` coincide con el
+servidor que arrancaste.
+
+Para abrir la consola en un teléfono, pon en `[server] host` la dirección de esta máquina en
+tu LAN (`hostname -I` en Linux, `ipconfig getifaddr en0` en macOS). El valor por defecto,
+`127.0.0.1`, solo responde a esta máquina.
 
 Pon `[stt] language` al idioma que vas a hablar de verdad. Una sesión está en un idioma de
 principio a fin — ver [Pipeline de audio](../architecture/audio.md#un-solo-idioma-por-sesion).
@@ -87,11 +96,18 @@ principio a fin — ver [Pipeline de audio](../architecture/audio.md#un-solo-idi
 Deja `[session] record = false` salvo que quieras transcripciones escritas a disco. Está
 apagado por defecto a propósito.
 
+Después comprueba que todo lo que nombra está ahí, y arráncalo:
+
 ```bash
+.venv/bin/susurro-core --config core.toml --check
 .venv/bin/susurro-core --config core.toml
 ```
 
-La primera ejecución descarga el modelo de voz, lo que tarda unos minutos. Ocurre al pulsar
+`--check` habla de verdad con cada servidor de modelos e imprime una línea por dependencia;
+sale con error si una sesión no funcionaría. [Modelos](models.md#comprobar-antes-de-una-llamada)
+muestra cómo se ve una ejecución correcta.
+
+Con `[stt] backend = "whisper"`, la primera ejecución descarga el modelo de voz, lo que tarda unos minutos. Ocurre al pulsar
 **Start**, y la consola muestra la sesión como cargando hasta que termina: es normal, no un
 cuelgue.
 
@@ -143,6 +159,23 @@ Elige un perfil, pulsa **Start** y habla. La transcripción aparece en dos carri
 sugerencia empieza a escribirse sola cuando la otra parte deja de hablar, o de inmediato si
 pulsas **Espacio**.
 
+## Cada vez, a partir de ahí
+
+Una vez montado, una llamada son cinco pasos, en este orden:
+
+1. Arranca los servidores de modelos, si no están corriendo (los comandos de
+   [Modelos](models.md#el-montaje-medido)). Si viven en otra máquina, abre el túnel hacia
+   ellos.
+2. `.venv/bin/susurro-core --config core.toml --check`. Arregla cualquier `FAIL` antes de
+   seguir; este es el momento en que sale barato.
+3. `.venv/bin/susurro-core --config core.toml`.
+4. Arranca el cliente de captura en la máquina que aloja la reunión.
+5. Abre la consola en el teléfono, elige el perfil, pulsa **Start**. Los dos carriles deben
+   estar en verde antes de que empiece la llamada.
+
+`Ctrl-C` para el core y el cliente de captura. Los servidores de modelos pueden quedarse
+arriba entre llamadas.
+
 ## Cuando no funciona
 
 | Síntoma | Causa probable |
@@ -157,6 +190,7 @@ pulsas **Espacio**.
 | La transcripción se atrasa, o el core registra `lane … is Ns behind real time` | El modelo de voz va ahora más lento que el tiempo real. El core ya descarta parciales para mantener los finales al día, así que lo que ves son parciales más escasos, no un retraso que crece. Si persiste, prueba un modelo más pequeño y ejecuta el benchmark. Un servidor de modelo que comparte máquina con algo pesado puede ir varias veces más lento que una hora antes; mira qué más corre ahí. |
 | `stt_failed` con `timed out` | Una petición al servidor de voz tardó más de 30 s: estaba saturado o atascado. Mira el log del propio servidor. |
 | El carril `mic` transcribe las palabras de la otra parte | Altavoces: el micrófono las oye. Usa auriculares. Si no puedes, espera líneas cortas y confusas en el carril `mic` mientras ella habla, y a veces relleno tipo "gracias por ver el vídeo"; el core descarta transcripciones que no pudieron pronunciarse, pero no estas. |
+| Toda sugerencia falla con `finished without any content` | El modelo piensa antes de responder y se le van ahí todos los tokens. Reinicia `llama-server` con `--reasoning off`; `--check` lo dice. |
 | Las sugerencias tardan segundos | Casi seguro el prefill. Ver [Inferencia](../architecture/inference.md#la-cache-de-prompt-es-un-requisito-no-una-optimizacion). |
 | Las sugerencias salen en el idioma equivocado | El idioma del perfil, no el del núcleo. Una sesión lo toma del perfil. |
 | No hay sugerencia cuando la otra parte calla | `[vad] backend = "off"`, o `silero-vad` sin instalar y el respaldo por energía no los oye. |

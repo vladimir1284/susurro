@@ -1,10 +1,8 @@
 # Setup
 
-!!! info "Nothing to run yet"
-    Susurro is pre-M0. This page describes the intended layout and the commands that
-    will exist, so that the structure is agreed before code lands. Treat it as a
-    contract for [M0](../roadmap.md#m0-benchmark) and [M1](../roadmap.md#m1-spine),
-    not as working instructions.
+For working on the code. To install and run Susurro, start with
+[Getting started](../guides/getting-started.md); for which model does what, see
+[Models](../guides/models.md).
 
 ## Repository layout
 
@@ -17,6 +15,7 @@ susurro/
 │   │                  # session/ also holds history.py: recording and export
 │   ├── server.py      # both WebSocket endpoints + the console as static files
 │   ├── main.py        # entry point; backends chosen by configuration
+│   ├── check.py       # --check: every configured server and dependency, for real
 │   ├── stt/           # recognizer interface, scripted fake, faster-whisper
 │   ├── llm/           # generator interface, canned fake, OpenAI-compatible client
 │   └── session/       # profiles, preamble assembly, state machine
@@ -85,6 +84,7 @@ exist.
 | `[session] record` | `false`, `true` | Off by default. When on, sessions are written to `[session] directory`. |
 | `[vad] backend` | `silero`, `energy`, `off` | `off` leaves hints manual. |
 | `[llm] backend` | `fake`, `openai` | `openai` means any OpenAI-compatible server — `llama.cpp`, Ollama, vLLM, LM Studio. |
+| `[assistant]` | absent, or `[llm]`'s keys | Typed questions and their notes. Absent, the `[llm]` model does both. Present, it starts from `[llm]` and overrides what it sets. |
 
 Install only what you use: `.[core]` alone gives you the fakes, which is enough to work on
 the console, the protocol or the capture client.

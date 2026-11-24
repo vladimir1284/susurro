@@ -71,7 +71,10 @@ python3 -m venv .venv
 ```
 
 For the real thing — models, audio capture, a phone as the console — see
-[`docs/guides/getting-started.md`](docs/guides/getting-started.md).
+[`docs/guides/getting-started.md`](docs/guides/getting-started.md). Which model does which
+job, with the exact server commands that were measured, is in
+[`docs/guides/models.md`](docs/guides/models.md); `susurro-core --config core.toml --check`
+tells you whether everything it names is actually there.
 
 ## Scope
 
