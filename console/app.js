@@ -3,7 +3,7 @@
 
 import {
   apply, bleedStep, BLEED_STEPS, initial, isLive, laneHealth, linkText, medianLatency, meterPercent,
-  meterZone, pendingAsk, reasonText, sourcesFor, speaker,
+  meterZone, pendingAsk, probeView, reasonText, sourcesFor, speaker,
 } from "./state.js";
 
 const params = new URLSearchParams(location.search);
@@ -63,6 +63,9 @@ const el = {
   audioPanel: document.getElementById("audio-panel"),
   audioClose: document.getElementById("audio-close"),
   audioSources: document.getElementById("audio-sources"),
+  audioProbe: document.getElementById("audio-probe"),
+  audioProbeText: document.getElementById("audio-probe-text"),
+  audioProbeUse: document.getElementById("audio-probe-use"),
 };
 const lanesEl = Object.fromEntries(
   ["mic", "far"].map((lane) => [lane, {
@@ -322,6 +325,7 @@ function renderAudio() {
     }
     ui.select.disabled = !state.connected;
   }
+  renderProbe();
 
   el.audioSources.replaceChildren(...devices.sources.map((source) => {
     const item = document.createElement("li");
@@ -395,6 +399,25 @@ function renderMeters() {
   for (const item of el.audioSources.children) {
     paintMeter(item.querySelector(".meter"), state.levels[item.dataset.name]);
   }
+}
+
+function renderProbe() {
+  const probe = probeView(state);
+  el.audioProbe.disabled = !state.connected || probe.listening;
+  el.audioProbeUse.hidden = !probe.offer;
+  if (probe.listening) {
+    el.audioProbeText.textContent = `Listening: speak normally for ${probe.seconds} s…`;
+  } else if (probe.heard) {
+    el.audioProbeText.textContent = probe.offer
+      ? `Heard you on ${labelOf(probe.heard)}.`
+      : `Heard you on ${labelOf(probe.heard)}, the microphone in use.`;
+  } else if (probe.silent) {
+    el.audioProbeText.textContent =
+      "No input rose while you spoke: is the microphone muted, or too far away?";
+  } else {
+    el.audioProbeText.textContent = "";
+  }
+  el.audioProbeText.dataset.problem = String(probe.silent);
 }
 
 function labelOf(name) {
@@ -645,6 +668,13 @@ el.audioClose.addEventListener("click", () => {
   audioOpen = false;
   send({ type: "devices.close" });
   render();
+});
+el.audioProbe.addEventListener("click", () => {
+  send({ type: "devices.probe", lane: "mic" });
+});
+el.audioProbeUse.addEventListener("click", () => {
+  const heard = probeView(state).heard;
+  if (heard) send({ type: "devices.select", lane: "mic", source: heard });
 });
 for (const lane of ["mic", "far"]) {
   lanesEl[lane].select.addEventListener("change", (event) => {

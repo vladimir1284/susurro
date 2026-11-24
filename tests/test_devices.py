@@ -408,6 +408,136 @@ class TestDeviceManager:
         assert all(s.closed.is_set() for s in rig.sources[FIFINE])
 
 
+class Voice(FakeSource):
+    """An input that is quiet, then loud while ``speaking`` is set."""
+
+    def __init__(self, speaking: threading.Event, *, quiet: int, loud: int) -> None:
+        super().__init__([])
+        self.speaking = speaking
+        self.quiet = quiet
+        self.loud = loud
+
+    def frames(self) -> Iterator[bytes]:
+        while not self.closed.is_set():
+            time.sleep(0.002)
+            yield frame(self.loud if self.speaking.is_set() else self.quiet)
+
+
+class TestSpeechProbe:
+    """"Speak for 3 s": the input whose level rises is the microphone.
+
+    2026-11-23: the default input (the CSCTEK) gave zeros and the fifine sat
+    unused. A level bar shows which input moves, but only if the user knows
+    to look at all of them; the probe looks for them.
+    """
+
+    @staticmethod
+    def rig_with(levels: dict[str, tuple[int, int]]) -> tuple[Rig, threading.Event]:
+        rig = Rig(inputs=tuple(levels))
+        rig.manager.probe_s = 0.3
+        speaking = threading.Event()
+
+        def open_source(name: str) -> FakeSource:
+            rig.opened.append(name)
+            quiet, loud = levels.get(name, (0, 0))
+            if name.endswith(".monitor"):
+                return FakeSource([], then="block")
+            return Voice(speaking, quiet=quiet, loud=loud)
+
+        rig.manager.open_source = open_source
+        return rig, speaking
+
+    async def test_the_input_that_rises_is_recommended(self) -> None:
+        # The CSCTEK hums louder than the fifine at rest, but does not rise.
+        rig, speaking = self.rig_with({CSCTEK_MIC: (3000, 3000), FIFINE: (30, 8000)})
+        try:
+            await rig.manager.probe()
+            assert rig.last("devices")["probe"] == {"state": "listening", "seconds": 0.3}
+            await asyncio.sleep(0.05)
+            speaking.set()
+            await until(lambda: rig.last("devices")["probe"]["state"] != "listening")
+            event = rig.last("devices")
+            assert event["probe"] == {"state": "heard", "source": FIFINE}
+            assert event["recommended"]["mic"] == {"source": FIFINE, "reason": "speech"}
+            # The probe metered every input; nothing is left open after it.
+            assert rig.manager._readers == {}
+        finally:
+            await rig.manager.close()
+
+    async def test_nobody_heard_says_so(self) -> None:
+        rig, _ = self.rig_with({CSCTEK_MIC: (30, 30), FIFINE: (30, 30)})
+        try:
+            await rig.manager.probe()
+            await until(lambda: rig.last("devices")["probe"]["state"] != "listening")
+            event = rig.last("devices")
+            assert event["probe"] == {"state": "silent"}
+            assert event["recommended"]["mic"]["reason"] != "speech"
+        finally:
+            await rig.manager.close()
+
+    async def test_a_heard_source_that_goes_away_is_no_longer_recommended(self) -> None:
+        rig, speaking = self.rig_with({CSCTEK_MIC: (30, 30), FIFINE: (30, 8000)})
+        try:
+            # The panel is open, so the quiet level before the probe is known
+            # and a user who speaks through all of it still shows a rise.
+            await rig.manager.watch(object())
+            await until(lambda: FIFINE in rig.manager._last_levels)
+            speaking.set()
+            await rig.manager.probe()
+            await until(lambda: rig.last("devices")["probe"]["state"] == "heard")
+            rig.pactl["inputs"] = (CSCTEK_MIC,)
+            await rig.manager.refresh()
+            assert rig.manager.recommendation("mic").reason != "speech"
+        finally:
+            await rig.manager.close()
+
+
+class TestRemember:
+    """The last choice made in the console survives a restart of the core."""
+
+    async def test_a_console_choice_is_restored_on_start(self, tmp_path) -> None:
+        path = tmp_path / "state" / "devices.json"
+        rig = Rig(inputs=(CSCTEK_MIC, FIFINE))
+        rig.manager.remember = path
+        await rig.manager.select("mic", FIFINE)
+        await rig.manager.select("far", "auto")
+        await rig.manager.close()
+        assert json.loads(path.read_text()) == {"mic": FIFINE, "far": "auto"}
+
+        again = Rig(inputs=(CSCTEK_MIC, FIFINE))
+        again.manager.remember = path
+        try:
+            await again.manager.start()
+            assert again.manager.selected == {"mic": FIFINE, "far": "auto"}
+        finally:
+            await again.manager.close()
+        # Closing the core is not a choice: what was chosen is still there.
+        assert json.loads(path.read_text()) == {"mic": FIFINE, "far": "auto"}
+
+    async def test_the_config_wins_over_what_was_remembered(self, tmp_path) -> None:
+        path = tmp_path / "devices.json"
+        path.write_text(json.dumps({"mic": FIFINE, "far": "auto"}))
+        rig = Rig(inputs=(CSCTEK_MIC, FIFINE))
+        rig.manager.remember = path
+        rig.manager.initial = {"mic": CSCTEK_MIC}
+        try:
+            await rig.manager.start()
+            assert rig.manager.selected == {"mic": CSCTEK_MIC, "far": "auto"}
+        finally:
+            await rig.manager.close()
+
+    async def test_an_unreadable_file_is_ignored(self, tmp_path) -> None:
+        path = tmp_path / "devices.json"
+        path.write_text("{not json")
+        rig = Rig(inputs=(CSCTEK_MIC,))
+        rig.manager.remember = path
+        try:
+            await rig.manager.start()
+            assert rig.manager.selected == {"mic": None, "far": None}
+        finally:
+            await rig.manager.close()
+
+
 class TestProtocol:
     def test_select_parses(self) -> None:
         command = p.parse_console_command(
@@ -419,6 +549,10 @@ class TestProtocol:
         )
         assert command == p.DevicesSelect(lane="mic", source=None)
 
+    def test_probe_parses(self) -> None:
+        command = p.parse_console_command(json.dumps({"type": "devices.probe", "lane": "mic"}))
+        assert command == p.DevicesProbe(lane="mic")
+
     @pytest.mark.parametrize(
         "raw",
         [
@@ -428,6 +562,8 @@ class TestProtocol:
             {"type": "devices.select", "lane": "mic"},
             {"type": "devices.select", "lane": "both", "source": "x"},
             {"type": "devices.open", "extra": 1},
+            {"type": "devices.probe", "lane": "far"},
+            {"type": "devices.probe"},
         ],
     )
     def test_bad_commands_are_refused(self, raw: dict) -> None:
@@ -491,6 +627,20 @@ class TestCoreIntegration:
             assert error["code"] == "device_error"
             await console.close()
 
+    async def test_a_console_asks_for_a_speech_probe(
+        self, setup: tuple[Core, Rig, str]
+    ) -> None:
+        _, rig, url = setup
+        rig.manager.probe_s = 0.1
+        console = await open_console(url)
+        await console.send(json.dumps({"type": "devices.probe", "lane": "mic"}))
+        event = await drain(console, "devices")  # the one sent on connecting
+        while event["probe"] is None:
+            event = await drain(console, "devices")
+        assert event["probe"]["state"] == "listening"
+        await until(lambda: rig.last("devices")["probe"]["state"] != "listening")
+        await console.close()
+
     async def test_a_capture_client_keeps_its_lane(
         self, setup: tuple[Core, Rig, str]
     ) -> None:
@@ -511,3 +661,31 @@ def test_inventory_equality_detects_a_change() -> None:
     a = Inventory(sources=(Source("x", "x", "input"),))
     assert a == Inventory(sources=(Source("x", "x", "input"),))
     assert a != Inventory()
+
+
+class BroadcastingCore(FakeCore):
+    async def broadcast(self, message: str) -> None:
+        pass
+
+
+class TestConfig:
+    @pytest.fixture(autouse=True)
+    def pulse(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("core.main.pulse_available", lambda: True)
+
+    def test_remembering_is_on_by_default_under_xdg_state(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        from core.main import build_devices
+
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+        manager = build_devices({}, BroadcastingCore())  # type: ignore[arg-type]
+        assert manager.remember == tmp_path / "susurro" / "devices.json"
+
+    def test_remembering_can_be_moved_or_turned_off(self, tmp_path) -> None:
+        from core.main import build_devices
+
+        core = BroadcastingCore()
+        moved = build_devices({"remember": str(tmp_path / "d.json")}, core)  # type: ignore[arg-type]
+        assert moved.remember == tmp_path / "d.json"
+        assert build_devices({"remember": False}, core).remember is None  # type: ignore[arg-type]

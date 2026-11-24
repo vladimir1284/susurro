@@ -432,18 +432,26 @@ def devices(
     sources: list[dict[str, Any]],
     lanes: dict[str, dict[str, Any]],
     recommended: dict[str, dict[str, Any]],
+    probe: dict[str, Any] | None = None,
 ) -> str:
     """The audio sources the core can capture, and what each lane uses.
 
     Sent when a console connects, when it opens the device panel, and whenever
     a selection, a source's health or the device list changes. Only sent by a
     core that captures devices itself (see ``core.devices``).
+
+    ``probe`` is the last speech probe: ``None`` before any,
+    ``{"state": "listening", "seconds": s}``, ``{"state": "heard", "source":
+    name}`` or ``{"state": "silent"}``.
     """
     unknown = (set(lanes) | set(recommended)) - LANES
     if unknown:
         raise MalformedMessage(f"unknown lane(s) {sorted(unknown)}")
     return json.dumps(
-        {"type": "devices", "sources": sources, "lanes": lanes, "recommended": recommended}
+        {
+            "type": "devices", "sources": sources, "lanes": lanes,
+            "recommended": recommended, "probe": probe,
+        }
     )
 
 
@@ -528,6 +536,17 @@ class DevicesSelect:
 
 
 @dataclass(frozen=True, slots=True)
+class DevicesProbe:
+    """Listen to every input for a few seconds while the user speaks.
+
+    The input whose level rises is recommended for the lane, with the reason
+    ``speech``. Microphone lane only: the far lane follows the call by itself.
+    """
+
+    lane: Lane
+
+
+@dataclass(frozen=True, slots=True)
 class SessionConfig:
     """Static context for a session.
 
@@ -605,6 +624,7 @@ ConsoleCommand = (
     | DevicesOpen
     | DevicesClose
     | DevicesSelect
+    | DevicesProbe
     | SessionConfig
     | SessionStart
     | SessionStop
@@ -630,6 +650,7 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "devices.open": frozenset({"type"}),
     "devices.close": frozenset({"type"}),
     "devices.select": frozenset({"type", "lane", "source"}),
+    "devices.probe": frozenset({"type", "lane"}),
     "session.config": frozenset({"type", "profile_id", "language", "mode"}),
     "session.start": frozenset({"type"}),
     "session.stop": frozenset({"type"}),
@@ -699,6 +720,11 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
         if source == "auto" and lane != "far":
             raise MalformedMessage("only the far lane can be \"auto\"")
         return DevicesSelect(lane=lane, source=source)  # type: ignore[arg-type]
+    if kind == "devices.probe":
+        lane = _require_choice(obj, "lane", LANES)
+        if lane != "mic":
+            raise MalformedMessage("only the mic lane can be probed")
+        return DevicesProbe(lane=lane)  # type: ignore[arg-type]
     if kind == "session.config":
         profile_id = _require(obj, "profile_id", str)
         if not profile_id:

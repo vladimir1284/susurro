@@ -219,7 +219,12 @@ export function apply(state, event) {
     case "devices":
       return {
         ...state,
-        devices: { sources: event.sources, lanes: event.lanes, recommended: event.recommended },
+        devices: {
+          sources: event.sources,
+          lanes: event.lanes,
+          recommended: event.recommended,
+          probe: event.probe ?? null,
+        },
       };
 
     case "levels":
@@ -323,11 +328,26 @@ export function laneHealth(state, lane) {
   return { status: info.status, source: info.source, selected: info.selected, level, problem };
 }
 
+// The speech probe ("Find my microphone"), as the panel shows it. `offer`:
+// the input that heard the user is not the one the mic lane captures yet.
+export function probeView(state) {
+  const probe = state.devices?.probe ?? null;
+  const view = { listening: false, heard: null, offer: false, silent: false };
+  if (probe?.state === "listening") return { ...view, listening: true, seconds: probe.seconds };
+  if (probe?.state === "silent") return { ...view, silent: true };
+  if (probe?.state === "heard") {
+    const selected = state.devices.lanes?.mic?.selected ?? null;
+    return { ...view, heard: probe.source, offer: probe.source !== selected };
+  }
+  return view;
+}
+
 const REASONS = Object.freeze({
   call_app: "the call plays here",
   default_sink: "system output (no call playing yet)",
   default_source: "system default, measured",
   loudest_input: "the default is faulty or missing",
+  speech: "it heard you speak",
   unmeasured: "not measured yet",
   none: "nothing suitable",
 });

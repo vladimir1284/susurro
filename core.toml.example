@@ -104,3 +104,7 @@ memory_literal_cap_chars = 16000
 local = true
 # mic = "alsa_input.usb-...analog-stereo"
 # far = "auto"
+# What is picked in the console is remembered across restarts, in
+# ~/.local/state/susurro/devices.json by default; a mic/far above wins over it.
+# A path to keep it elsewhere, or false to forget on every restart.
+# remember = true

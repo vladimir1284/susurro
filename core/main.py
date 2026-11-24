@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from core.bleed import BleedGate
-from core.devices import DeviceManager, pulse_available
+from core.devices import DeviceManager, default_remember_path, pulse_available
 from core.llm.base import Assistant, HintGenerator
 from core.server import CONSOLE_ROOT, DEFAULT_PORT, Core, load_config, run
 from core.session import memory
@@ -132,7 +132,16 @@ def build_devices(section: dict[str, Any], core: Core) -> DeviceManager | None:
     for lane, choice in initial.items():
         if choice == "auto" and lane != "far":
             raise SystemExit("[capture] mic cannot be \"auto\"; name a source")
-    return DeviceManager(sink=core, publish=core.broadcast, initial=initial)
+    remember = section.get("remember", True)
+    if remember is True:
+        remember_path: Path | None = default_remember_path()
+    elif remember is False:
+        remember_path = None
+    else:
+        remember_path = Path(str(remember)).expanduser()
+    return DeviceManager(
+        sink=core, publish=core.broadcast, initial=initial, remember=remember_path
+    )
 
 
 def build_memory(config: dict[str, Any]) -> ConversationMemory:

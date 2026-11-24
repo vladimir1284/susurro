@@ -172,7 +172,8 @@ toma cuando se desconecta.
 {"type":"devices.close"}
 {"type":"devices.select","lane":"mic","source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo"}
 {"type":"devices.select","lane":"far","source":"auto"}
-{"type":"devices","sources":[{"name":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","label":"fifine Microphone","kind":"input","default":false,"apps":[]},{"name":"bluez_sink.41_42.a2dp_sink.monitor","label":"Monitor of headset","kind":"monitor","default":false,"apps":["chrome"]}],"lanes":{"mic":{"selected":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","status":"ok"},"far":{"selected":"auto","source":"bluez_sink.41_42.a2dp_sink.monitor","status":"ok"}},"recommended":{"mic":{"source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","reason":"loudest_input"},"far":{"source":"bluez_sink.41_42.a2dp_sink.monitor","reason":"call_app"}}}
+{"type":"devices.probe","lane":"mic"}
+{"type":"devices","sources":[{"name":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","label":"fifine Microphone","kind":"input","default":false,"apps":[]},{"name":"bluez_sink.41_42.a2dp_sink.monitor","label":"Monitor of headset","kind":"monitor","default":false,"apps":["chrome"]}],"lanes":{"mic":{"selected":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","status":"ok"},"far":{"selected":"auto","source":"bluez_sink.41_42.a2dp_sink.monitor","status":"ok"}},"recommended":{"mic":{"source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo","reason":"loudest_input"},"far":{"source":"bluez_sink.41_42.a2dp_sink.monitor","reason":"call_app"}},"probe":{"state":"heard","source":"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo"}}
 {"type":"levels","levels":{"alsa_input.usb-MV-SILICON_fifine_Microphone-00.analog-stereo":{"peak":-18.2,"rms":-37.5,"fault":null}}}
 ```
 
@@ -196,10 +197,24 @@ fondo; los monitores quedan exentos, un sink en reposo está en silencio), `dc` 
 desplazamiento medio por encima del 5 % del fondo de escala.
 
 `recommended.*.reason` dice cuánto fiarse de la sugerencia: `call_app` (el sink por el que
-suena una llamada), `default_sink`, `default_source` (la entrada por defecto del sistema,
-medida y sana), `loudest_input` (la de por defecto falla o no está), `unmeasured` (una
-suposición: abre el panel para medir), `none`. Entre dos micrófonos que funcionan, nada aquí
-sabe en cuál habla el usuario; la barra de nivel es cómo lo comprueba.
+suena una llamada), `default_sink`, `speech` (una prueba de habla oyó al usuario en esa
+entrada), `default_source` (la entrada por defecto del sistema, medida y sana),
+`loudest_input` (la de por defecto falla o no está), `unmeasured` (una suposición: abre el
+panel para medir), `none`.
+
+Entre dos micrófonos que funcionan, solo la voz del usuario dice en cuál habla.
+`devices.probe` (solo carril mic) mide todas las entradas durante tres segundos mientras el
+usuario habla. La entrada ganadora tiene que subir al menos 10 dB sobre su propio momento más
+bajo, contando el nivel justo antes de la prueba, y llegar a -50 dBFS; entre las que lo
+cumplen gana la más alta, porque el micrófono integrado de un portátil también oye al
+usuario, desde más lejos. `probe` en `devices` es `null` antes de ninguna prueba, luego
+`{"state":"listening","seconds":3}`, y después `{"state":"heard","source":…}` o
+`{"state":"silent"}`. La prueba recomienda; nunca selecciona. Una entrada oída sigue
+recomendada mientras esté presente y sana.
+
+Lo que la consola selecciona se conserva entre reinicios del núcleo, por defecto en
+`~/.local/state/susurro/devices.json` (`[capture] remember`: una ruta, o `false`). Un `mic` o
+`far` escrito en `[capture]` manda sobre eso.
 
 ## Sesiones grabadas
 

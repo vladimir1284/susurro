@@ -915,6 +915,9 @@ class Core:
                     await self.require_devices().select(lane, source)
                     log.info("lane %s set to %s from the console", lane, source)
                     return
+                case p.DevicesProbe():
+                    await self.require_devices().probe()
+                    return
                 case p.BleedSet(ratio=ratio):
                     # Allowed live: that is when the far voice shows up in the
                     # user's lane. Frames already decoded stay as they are.

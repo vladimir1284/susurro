@@ -34,11 +34,13 @@ import contextlib
 import json
 import logging
 import math
+import os
 import shutil
 import subprocess
 from array import array
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from core import protocol
@@ -94,6 +96,22 @@ FRAME_SECONDS = 0.02
 
 #: Frames a reopened source must deliver before its retry delay resets: 1 s.
 HEALTHY_FRAMES = 50
+
+#: The speech probe: how long it listens, how loud the loudest window of the
+#: winning input must be, and how far above that input's own quietest window.
+#: The rise is what tells a microphone from a louder input that only hums.
+PROBE_S = 3.0
+PROBE_MIN_DB = -50.0
+PROBE_MIN_RISE_DB = 10.0
+
+#: Stands in for a console while a probe meters every input.
+_PROBE_WATCHER = object()
+
+
+def default_remember_path() -> Path:
+    """Where the last selection is kept: ``$XDG_STATE_HOME/susurro``."""
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(base) / "susurro" / "devices.json"
 
 
 # --------------------------------------------------------------------------- #
@@ -245,7 +263,8 @@ class Recommendation:
     #: Why, as a code the console words: ``call_app`` (the far monitor of the
     #: sink a call application plays through), ``default_sink``,
     #: ``default_source``, ``loudest_input`` (the default input is faulty or
-    #: missing), ``unmeasured`` (nothing metered yet; a guess), ``none``.
+    #: missing), ``speech`` (a speech probe heard the user on it),
+    #: ``unmeasured`` (nothing metered yet; a guess), ``none``.
     reason: str
 
     def to_dict(self) -> dict[str, str | None]:
@@ -263,13 +282,17 @@ def recommend_far(inventory: Inventory) -> Recommendation:
 
 
 def recommend_mic(
-    inventory: Inventory, levels: dict[str, dict[str, Any]]
+    inventory: Inventory,
+    levels: dict[str, dict[str, Any]],
+    heard: str | None = None,
 ) -> Recommendation:
     """The input most likely to be the user's microphone.
 
     Only what is measurably wrong is ruled out: a monitor, exact zeros, a DC
-    offset. Between two working inputs nothing here knows which one the user
-    speaks into -- the default wins, and a level bar is how the user checks.
+    offset. Between two working inputs only the user's voice tells which one
+    they speak into: ``heard`` is the input a speech probe heard rise, and wins
+    while it is still there and healthy. Without one the default wins, and a
+    level bar is how the user checks.
     """
     inputs = [s for s in inventory.sources if s.kind == "input"]
     if not inputs:
@@ -278,6 +301,10 @@ def recommend_mic(
     def healthy(source: Source) -> bool:
         level = levels.get(source.name)
         return level is None or level.get("fault") is None
+
+    voiced = inventory.get(heard or "")
+    if voiced is not None and voiced.kind == "input" and healthy(voiced):
+        return Recommendation(voiced.name, "speech")
 
     measured = [s for s in inputs if s.name in levels and healthy(s)]
     default = inventory.get(inventory.default_source or "")
@@ -478,6 +505,10 @@ class DeviceManager:
     levels_interval_s: float = LEVELS_INTERVAL_S
     inventory_interval_s: float = INVENTORY_INTERVAL_S
     reopen_delay_s: float = REOPEN_DELAY_S
+    probe_s: float = PROBE_S
+    #: Where the console's last choice per lane is kept across restarts;
+    #: ``None`` keeps nothing.
+    remember: Path | None = None
 
     inventory: Inventory = field(default_factory=Inventory)
     #: Per lane, what was asked for: a source name, ``auto``, or ``None``.
@@ -495,6 +526,13 @@ class DeviceManager:
     _ticker: asyncio.Task[None] | None = None
     _last_levels: dict[str, dict[str, Any]] = field(default_factory=dict)
     _last_mic_recommendation: Recommendation | None = None
+    #: The last speech probe, as sent in the ``devices`` event.
+    _probe: dict[str, Any] | None = None
+    #: While a probe listens: when it ends, and each input's rms per window.
+    _probe_deadline: float | None = None
+    _probe_windows: dict[str, list[float]] = field(default_factory=dict)
+    #: The input the last probe heard the user on.
+    _heard: str | None = None
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     #: What each lane captures when the core starts (``[capture]`` mic/far).
@@ -505,11 +543,16 @@ class DeviceManager:
         selected anyway: it opens when it appears, which is what a headset
         plugged in after the core started should do."""
         await self.refresh()
-        for lane, choice in self.initial.items():
+        # The config names a lane on purpose; the file only says what was last
+        # picked in the console, so it fills the lanes the config leaves open.
+        choices = {**self._load_remembered(), **{
+            lane: choice for lane, choice in self.initial.items() if choice is not None
+        }}
+        for lane, choice in choices.items():
             if choice is None:
                 continue
             try:
-                await self.select(lane, choice, must_exist=False)
+                await self.select(lane, choice, must_exist=False, save=False)
             except DeviceError as exc:
                 log.warning("[capture] %s: %s", lane, exc)
 
@@ -536,7 +579,7 @@ class DeviceManager:
         await self._sync_metering()
 
     async def select(
-        self, lane: str, choice: str | None, *, must_exist: bool = True
+        self, lane: str, choice: str | None, *, must_exist: bool = True, save: bool = True
     ) -> None:
         """Point a lane at a source, ``auto`` (far only), or nothing.
 
@@ -551,8 +594,35 @@ class DeviceManager:
         async with self._lock:
             self.selected[lane] = choice
             await self._apply(lane)
+        if save:
+            await asyncio.to_thread(self._save_remembered)
         self._ensure_ticker()
         await self.publish(self.devices_event())
+
+    async def probe(self) -> None:
+        """Meter every input for ``probe_s`` while the user speaks.
+
+        The result arrives in a later ``devices`` event. Asking again while
+        one listens starts it over.
+        """
+        loop = asyncio.get_running_loop()
+        self._probe_deadline = loop.time() + self.probe_s
+        # Each input starts from its level just before, when the panel had it
+        # metered: a user who speaks the whole time still shows a rise.
+        self._probe_windows = {
+            name: [level["rms"]] for name, level in self._last_levels.items()
+        }
+        self._probe = {"state": "listening", "seconds": self.probe_s}
+        self._watchers.add(_PROBE_WATCHER)
+        await self.refresh()
+        await self._sync_metering()
+        self._ensure_ticker()
+        await self.publish(self.devices_event())
+
+    def recommendation(self, lane: str) -> Recommendation:
+        if lane == "far":
+            return recommend_far(self.inventory)
+        return recommend_mic(self.inventory, self._last_levels, self._heard)
 
     async def close(self) -> None:
         if self._ticker is not None:
@@ -561,8 +631,10 @@ class DeviceManager:
                 await self._ticker
             self._ticker = None
         self._watchers.clear()
+        self._probe_deadline = None
         async with self._lock:
             for lane in ("mic", "far"):
+                # Shutting down is not a choice: the file keeps the last one.
                 self.selected[lane] = None
                 await self._apply(lane)
         for name in list(self._readers):
@@ -588,8 +660,8 @@ class DeviceManager:
     def devices_event(self) -> str:
         inventory = self.inventory
         recommended = {
-            "mic": recommend_mic(inventory, self._last_levels).to_dict(),
-            "far": recommend_far(inventory).to_dict(),
+            "mic": self.recommendation("mic").to_dict(),
+            "far": self.recommendation("far").to_dict(),
         }
         return protocol.devices(
                 sources=[
@@ -612,6 +684,7 @@ class DeviceManager:
                     for lane in ("mic", "far")
                 },
                 recommended=recommended,
+                probe=self._probe,
         )
 
     def levels_event(self) -> str:
@@ -758,9 +831,11 @@ class DeviceManager:
                 for name, reader in self._readers.items()
             }
             await self.publish(self.levels_event())
+            if self._probe_deadline is not None:
+                await self._probe_step()
             # A recommendation made before anything was measured ("unmeasured")
             # changes once levels arrive, or when a source turns faulty.
-            mic = recommend_mic(self.inventory, self._last_levels)
+            mic = self.recommendation("mic")
             if mic != self._last_mic_recommendation:
                 self._last_mic_recommendation = mic
                 await self.publish(self.devices_event())
@@ -788,3 +863,72 @@ class DeviceManager:
                 await self._sync_metering()
         if changed:
             await self.publish(self.devices_event())
+
+    async def _probe_step(self) -> None:
+        """Record one window of every input; at the deadline, pick one."""
+        for name, level in self._last_levels.items():
+            if self._kind_of(name) == "input" and level.get("fault") is None:
+                self._probe_windows.setdefault(name, []).append(level["rms"])
+        assert self._probe_deadline is not None
+        if asyncio.get_running_loop().time() < self._probe_deadline:
+            return
+        self._probe_deadline = None
+        self._heard = self._probe_winner()
+        self._probe = (
+            {"state": "heard", "source": self._heard}
+            if self._heard is not None
+            else {"state": "silent"}
+        )
+        log.info("speech probe: %s", self._heard or "no input rose")
+        self._watchers.discard(_PROBE_WATCHER)
+        await self._sync_metering()
+        await self.publish(self.devices_event())
+
+    def _probe_winner(self) -> str | None:
+        """The loudest input among those that rose with the user's voice.
+
+        Loudest, not the one that rose most: a laptop's built-in microphone
+        hears the user too, from further away.
+        """
+        best: tuple[float, str] | None = None
+        for name, windows in self._probe_windows.items():
+            if len(windows) < 2 or self.inventory.get(name) is None:
+                continue
+            loudest = max(windows)
+            if loudest < PROBE_MIN_DB or loudest - min(windows) < PROBE_MIN_RISE_DB:
+                continue
+            if best is None or loudest > best[0]:
+                best = (loudest, name)
+        return best[1] if best is not None else None
+
+    # -- remembering --------------------------------------------------------- #
+
+    def _load_remembered(self) -> dict[str, str | None]:
+        if self.remember is None:
+            return {}
+        try:
+            data = json.loads(self.remember.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as exc:
+            log.warning("ignoring %s: %s", self.remember, exc)
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            lane: data[lane]
+            for lane in ("mic", "far")
+            if lane in data and (data[lane] is None or isinstance(data[lane], str))
+            and not (lane == "mic" and data[lane] == AUTO)
+        }
+
+    def _save_remembered(self) -> None:
+        if self.remember is None:
+            return
+        try:
+            self.remember.parent.mkdir(parents=True, exist_ok=True)
+            partial = self.remember.with_suffix(".tmp")
+            partial.write_text(json.dumps(self.selected), encoding="utf-8")
+            partial.replace(self.remember)
+        except OSError as exc:
+            log.warning("could not remember the device choice in %s: %s", self.remember, exc)

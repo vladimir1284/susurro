@@ -391,6 +391,7 @@ select:disabled { opacity: 0.4; }
 #audio-panel .db { font-size: 12px; color: var(--muted); min-width: 64px; font-variant-numeric: tabular-nums; }
 .lane-note { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
 .lane-note[data-problem="true"] { color: var(--error); }
+#audio-panel .probe-row .lane-note { margin: 0; flex: 1 1 12em; }
 
 #audio-sources { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 #audio-sources li { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }

@@ -985,6 +985,38 @@ class TestLostConnection:
         expect(page.locator("#hint-button")).to_be_disabled()
 
 
+class TestProbeText:
+    def test_each_probe_state_reads(self, page: Page, live_console) -> None:
+        url, _ = live_console
+        page.goto(url)
+        result = page.evaluate(
+            """async () => {
+                const m = await import('./state.js');
+                const devices = (probe, selected) => ({
+                    sources: [], recommended: {},
+                    lanes: {mic: {selected, source: selected, status: 'ok'},
+                            far: {selected: null, source: null, status: 'off'}},
+                    probe,
+                });
+                const at = (probe, selected = null) =>
+                    m.probeView(m.apply(m.initial(), {type: 'devices', ...devices(probe, selected)}));
+                return [
+                    at(null),
+                    at({state: 'listening', seconds: 3}),
+                    at({state: 'heard', source: 'fifine'}),
+                    at({state: 'heard', source: 'fifine'}, 'fifine'),
+                    at({state: 'silent'}),
+                ];
+            }"""
+        )
+        idle, listening, heard, in_use, silent = result
+        assert idle == {"listening": False, "heard": None, "offer": False, "silent": False}
+        assert listening["listening"] and listening["seconds"] == 3
+        assert heard["heard"] == "fifine" and heard["offer"]
+        assert in_use["heard"] == "fifine" and not in_use["offer"]
+        assert silent["silent"]
+
+
 class TestRefusedToken:
     # 2026-11-24: the console was opened without ?token=. It showed
     # "reconnecting…" forever while the core refused every attempt, and the
@@ -1217,22 +1249,28 @@ class TestAudioPanel:
         core = _core(FIXTURES)
         opened: list[str] = []
         loud = array("h", [8000 if i % 2 else -8000 for i in range(320)]).tobytes()
+        quiet = array("h", [30 if i % 2 else -30 for i in range(320)]).tobytes()
+        # Cleared, the fifine goes quiet until the user "speaks" (set again).
+        self.speaking = threading.Event()
+        self.speaking.set()
+        speaking = self.speaking
 
         class Steady:
-            def __init__(self) -> None:
+            def __init__(self, name: str) -> None:
+                self.name = name
                 self.closed = threading.Event()
 
             def frames(self):
                 while not self.closed.is_set():
                     _time.sleep(0.02)
-                    yield loud
+                    yield loud if self.name != FIFINE or speaking.is_set() else quiet
 
             def close(self) -> None:
                 self.closed.set()
 
         def open_source(name: str) -> Steady:
             opened.append(name)
-            return Steady()
+            return Steady(name)
 
         core.devices = DeviceManager(
             sink=core, publish=core.broadcast, open_source=open_source,
@@ -1268,6 +1306,28 @@ class TestAudioPanel:
         expect(page.locator("#audio-panel")).to_be_hidden()
         page.wait_for_timeout(300)
         assert set(core.devices._readers) == {FIFINE}
+
+    def test_find_my_microphone_offers_the_one_that_heard_the_user(
+        self, page: Page, audio_console
+    ) -> None:
+        from tests.test_devices import FIFINE
+
+        url, core, _ = audio_console
+        core.devices.probe_s = 0.8
+        self.speaking.clear()
+        page.goto(f"{url}/?token={TOKEN}")
+        page.locator("#audio").click()
+        page.wait_for_timeout(300)  # the quiet level before the probe
+        page.locator("#audio-probe").click()
+        expect(page.locator("#audio-probe-text")).to_contain_text("speak")
+        expect(page.locator("#audio-probe")).to_be_disabled()
+        self.speaking.set()
+        expect(page.locator("#audio-probe-text")).to_contain_text("Heard you on Mic 1")
+        use = page.locator("#audio-probe-use")
+        expect(use).to_be_visible()
+        use.click()
+        expect(page.locator("#audio-mic")).to_have_value(FIFINE)
+        expect(use).to_be_hidden()
 
     def test_a_core_without_devices_hides_the_button(
         self, page: Page, live_console

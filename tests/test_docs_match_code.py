@@ -81,7 +81,7 @@ class TestDocumentedExamples:
             "hint.end", "state", "error", "ready", "hello", "profiles", "profile",
             "sessions", "export", "ask.start", "ask.delta", "ask.end", "context",
             "ask.request", "ask.cancel", "bleed.set",
-            "devices.open", "devices.close", "devices.select", "devices", "levels",
+            "devices.open", "devices.close", "devices.select", "devices.probe", "devices", "levels",
             "hint.request", "hint.cancel", "session.config", "session.start",
             "session.stop", "profiles.request", "profile.request", "profile.save",
             "sessions.request", "session.export", "session.delete",
