@@ -17,10 +17,9 @@ cp bench/fixtures/<script>.json recordings/<call>/script.json   # scripted calls
 
 ## Call 1 — Spanish, headphones, scripted, about 5 min
 
-Script: `bench/fixtures/call_script_es.json`. Profile `es-business-industrial`. The far person is
+Script: `bench/fixtures/call_script_es_2.json`. Profile `es-business-industrial`. The far person is
 the client (reads the first list), the near person is the consultant (reads the second); alternate
-them: far 1, mic 1, far 2, mic 2 and so on. The two lists are not the same length: where one runs
-out, the other finishes.
+them: far 1, mic 1, far 2, mic 2 and so on. Both lists have 16 lines: it ends on the consultant's last line.
 
 ```json
 {"language": "es", "profile": "es-business-industrial", "mode": "business", "setup": "headphones", "scripted": true, "minutes": 5}
@@ -28,28 +27,41 @@ out, the other finishes.
 
 **Far (client)**
 
-1. Tenemos una línea de envasado con controladores de dos fabricantes y ninguna telemetría centralizada
+1. Buenas tardes, gracias por atenderme. Tenemos una línea de envasado con controladores de dos fabricantes y ninguna telemetría centralizada
 2. Qué se podría instrumentar sin parar la línea
-3. Mi preocupación es que otro integrador nos dejó la línea parada dos días
-4. Cómo evitamos eso
-5. Qué datos podríamos ver en remoto
-6. Temperatura, caudal, algo más
-7. Cuánto tardaría una primera fase
-8. Y más o menos cuánto costaría
-9. A mí lo inalámbrico no me gusta, se cae
-10. Qué pasa si se cae el enlace con la nube
+3. Mi preocupación es que otro integrador nos dejó la línea parada dos días, y eso nos costó un pedido entero
+4. Cómo evitamos que nos vuelva a pasar algo así
+5. Temperatura y caudal son lo que más nos importa, pero hay algo más que valga la pena medir
+6. El peso nos preocupa mucho, porque estamos regalando producto en cada envase y no sabemos cuánto
+7. Y dónde se guardaría todo eso, tendría que contratar un servicio en la nube
+8. A mí lo inalámbrico no me gusta, en la planta hay mucho ruido y se cae
+9. Qué pasa si se cae el enlace con la nube, perdemos lo que ocurrió mientras tanto
+10. Cuánto tardaría una primera fase, más o menos
+11. Y cuánto costaría, aunque sea un orden de magnitud
+12. Antes de hablar de cifras, qué incluye exactamente esa primera fase
+13. Necesitaría darle acceso a nuestra red, y la verdad es que eso me da cierta aprensión
+14. Y cuando termine la primera fase, quién se encarga de mantener todo funcionando
+15. Suena razonable. Y si después queremos ampliar a la segunda línea, hay que empezar de cero
+16. Bien, me gusta que sea por fases. Qué necesita de mi parte para la visita técnica
 
 **Mic (consultant)**
 
-1. Se puede empezar leyendo los PLC por Modbus TCP sobre cable, en solo lectura, sin tocar la lógica de control
-2. Así la línea nunca se detiene
-3. Con fases reversibles
-4. La primera solo observa; si algo falla, se desconecta el equipo y la línea sigue como estaba
-5. Temperatura, caudal, peso con celdas de carga y estado de cada máquina
-6. Se guarda en TimescaleDB sobre PostgreSQL y se consulta desde cualquier navegador
-7. Sin ver la planta no prometo plazos
-8. Propongo una visita técnica para medir, y entonces damos fechas y un presupuesto cerrado
-9. Estoy de acuerdo, por eso la propuesta es cableada: Modbus TCP por Ethernet, sin Wi-Fi en la línea
+1. Buenas tardes, un gusto. Cuénteme qué línea tiene y qué le preocupa más, y desde ahí vemos por dónde empezar
+2. Se puede empezar leyendo los PLC por Modbus TCP sobre cable, en solo lectura, sin tocar la lógica de control
+3. Por eso proponemos que la línea nunca se detenga: la primera fase solo observa y no escribe nada en los controladores
+4. Con fases reversibles: si algo falla, se desconecta el equipo y la línea sigue exactamente como estaba
+5. Temperatura, caudal, estado de cada máquina y, si lo desea, peso con celdas de carga en la salida de cada envasadora
+6. Con el peso se ve cuánto producto se regala por envase y cuánto se ahorra ajustando la dosificadora
+7. Se guarda en TimescaleDB sobre PostgreSQL, en un servidor dentro de su propia planta, con una copia opcional en la nube
+8. Estoy de acuerdo, por eso la propuesta es cableada: Modbus TCP por Ethernet, sin Wi-Fi en la línea
+9. Los datos se guardan primero en la planta y solo se sincronizan cuando hay conexión, así que no se pierde nada
+10. Una primera fase de observación llevaría unas cuatro semanas, contando la instalación y la puesta en marcha
+11. Sin ver la planta no prometo plazos ni cifras definitivas, pero le puedo dar un rango después de una visita técnica
+12. Incluye el hardware de lectura, la instalación, los paneles con sus indicadores y la capacitación de su equipo
+13. Es lógico. Trabajamos solo con una conexión que usted controle y puede revocar en cualquier momento, y todo queda registrado
+14. Nosotros durante los tres primeros meses, y le entregamos un manual para que su equipo pueda hacerlo después
+15. No, la segunda línea se agrega leyendo sus controladores con el mismo sistema, y solo se paga la instalación adicional
+16. Propongo una visita técnica para medir, y entonces damos fechas y un presupuesto cerrado. Necesito un plano de la línea y un contacto de mantenimiento
 
 ## Call 2 — Spanish, loudspeakers, unscripted, about 10 min
 
@@ -119,10 +131,10 @@ Change `language`, `profile` and `mode` in `meta.json` if you do it in English.
 
 ## Optional call 6 — Spanish, interruption test, scripted, about 3 min
 
-Script: `bench/fixtures/call_script_es_interrupt.json`. Profile `es-business-industrial`. This is
+Script: `bench/fixtures/call_script_es_interrupt_2.json`. Profile `es-business-industrial`. This is
 the one built to test the far-lane detector and the bleed gate: in exchanges 3 and 4 the near
 person **interrupts on purpose, in the middle of the far person's sentence**, once in a normal
-voice and once in a low voice. In exchanges 1, 2 and 5 do not overlap. Afterwards tell me if
+voice and once in a low voice. In every other exchange do not overlap. Afterwards tell me if
 anything went differently (you talked over each other more than planned, you changed a sentence).
 
 ```json
@@ -142,4 +154,13 @@ anything went differently (you talked over each other more than planned, you cha
 | 4 | Mic (candidate) | **INTERRUPT in a LOW voice, like an aside, mid-sentence:** «Unas cuatro semanas, sin comprometer el presupuesto todavía» |
 | 4 | Far (interviewer) | *(keeps going until the question is finished)* |
 | 5 | Far (interviewer) | Qué pasa si se cae el enlace con la nube |
-| 5 | Mic (candidate) | Los datos se guardan localmente en el PLC y se sincronizan cuando vuelve |
+| 5 | Mic (candidate) | Los datos se guardan localmente en el PLC y se sincronizan cuando vuelve, así que no se pierde ninguna lectura |
+| 6 | Far (interviewer) | Y quién podría ver esos datos, solo yo o también el equipo de mantenimiento |
+| 6 | Mic (candidate) | Cada persona entra desde el navegador con su propio usuario y ve solo los paneles de su área: mantenimiento ve las alarmas y usted ve los costos |
+| 7 | Far (interviewer) | Qué tendría que hacer yo, aparte de darles acceso a la planta |
+| 7 | Mic (candidate) | Muy poco: darnos el plano de las tres naves y un contacto de mantenimiento, y acompañarnos una mañana durante la visita técnica |
+| 8 | Far (interviewer) | Y si después queremos ampliar a otra planta, hay que empezar de cero |
+| 8 | Mic (candidate) | No, se agrega leyendo sus controladores con el mismo sistema, y solo se paga la instalación adicional |
+| 9 | Far (interviewer) | Me convence. Mande la propuesta con las cuatro semanas y el plan de fases, y yo lo hablo con mi director |
+| 9 | Mic (candidate) | Perfecto, se la envío mañana con el calendario y las condiciones, y quedo atento a su confirmación |
+| 10 | Far (interviewer) | Gracias, entonces hablamos la semana que viene |

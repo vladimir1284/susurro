@@ -1,0 +1,50 @@
+{
+  "note": "Script read on a Google Meet call, in Spanish. far = the interviewer, mic = the candidate. Sentences are scored independently, so extra speech between them is free.",
+  "far": [
+    "Buenas tardes, gracias por atenderme. Tenemos una línea de envasado con controladores de dos fabricantes y ninguna telemetría centralizada",
+    "Qué se podría instrumentar sin parar la línea",
+    "Mi preocupación es que otro integrador nos dejó la línea parada dos días, y eso nos costó un pedido entero",
+    "Cómo evitamos que nos vuelva a pasar algo así",
+    "Temperatura y caudal son lo que más nos importa, pero hay algo más que valga la pena medir",
+    "El peso nos preocupa mucho, porque estamos regalando producto en cada envase y no sabemos cuánto",
+    "Y dónde se guardaría todo eso, tendría que contratar un servicio en la nube",
+    "A mí lo inalámbrico no me gusta, en la planta hay mucho ruido y se cae",
+    "Qué pasa si se cae el enlace con la nube, perdemos lo que ocurrió mientras tanto",
+    "Cuánto tardaría una primera fase, más o menos",
+    "Y cuánto costaría, aunque sea un orden de magnitud",
+    "Antes de hablar de cifras, qué incluye exactamente esa primera fase",
+    "Necesitaría darle acceso a nuestra red, y la verdad es que eso me da cierta aprensión",
+    "Y cuando termine la primera fase, quién se encarga de mantener todo funcionando",
+    "Suena razonable. Y si después queremos ampliar a la segunda línea, hay que empezar de cero",
+    "Bien, me gusta que sea por fases. Qué necesita de mi parte para la visita técnica"
+  ],
+  "mic": [
+    "Buenas tardes, un gusto. Cuénteme qué línea tiene y qué le preocupa más, y desde ahí vemos por dónde empezar",
+    "Se puede empezar leyendo los PLC por Modbus TCP sobre cable, en solo lectura, sin tocar la lógica de control",
+    "Por eso proponemos que la línea nunca se detenga: la primera fase solo observa y no escribe nada en los controladores",
+    "Con fases reversibles: si algo falla, se desconecta el equipo y la línea sigue exactamente como estaba",
+    "Temperatura, caudal, estado de cada máquina y, si lo desea, peso con celdas de carga en la salida de cada envasadora",
+    "Con el peso se ve cuánto producto se regala por envase y cuánto se ahorra ajustando la dosificadora",
+    "Se guarda en TimescaleDB sobre PostgreSQL, en un servidor dentro de su propia planta, con una copia opcional en la nube",
+    "Estoy de acuerdo, por eso la propuesta es cableada: Modbus TCP por Ethernet, sin Wi-Fi en la línea",
+    "Los datos se guardan primero en la planta y solo se sincronizan cuando hay conexión, así que no se pierde nada",
+    "Una primera fase de observación llevaría unas cuatro semanas, contando la instalación y la puesta en marcha",
+    "Sin ver la planta no prometo plazos ni cifras definitivas, pero le puedo dar un rango después de una visita técnica",
+    "Incluye el hardware de lectura, la instalación, los paneles con sus indicadores y la capacitación de su equipo",
+    "Es lógico. Trabajamos solo con una conexión que usted controle y puede revocar en cualquier momento, y todo queda registrado",
+    "Nosotros durante los tres primeros meses, y le entregamos un manual para que su equipo pueda hacerlo después",
+    "No, la segunda línea se agrega leyendo sus controladores con el mismo sistema, y solo se paga la instalación adicional",
+    "Propongo una visita técnica para medir, y entonces damos fechas y un presupuesto cerrado. Necesito un plano de la línea y un contacto de mantenimiento"
+  ],
+  "terms": [
+    "Modbus TCP",
+    "PLC",
+    "TimescaleDB",
+    "PostgreSQL",
+    "caudal",
+    "telemetría",
+    "fabricantes",
+    "inalámbrico",
+    "Ethernet"
+  ]
+}

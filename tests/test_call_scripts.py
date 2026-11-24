@@ -12,8 +12,10 @@ SCRIPTS = sorted(FIXTURES.glob("call_script_*.json"))
 def test_the_scripts_exist() -> None:
     assert {p.name for p in SCRIPTS} >= {
         "call_script_es.json",
+        "call_script_es_2.json",
         "call_script_en.json",
         "call_script_es_interrupt.json",
+        "call_script_es_interrupt_2.json",
     }
 
 
@@ -33,10 +35,14 @@ def test_every_term_is_said_in_the_script(path: Path) -> None:
 
 
 def test_the_reading_pages_quote_every_sentence() -> None:
+    # Only the scripts a page names: an older version kept to score the call
+    # it was read on is not read again.
     docs = Path(__file__).parent.parent / "docs" / "development"
     for page in ("recording-scripts.md", "recording-scripts.es.md"):
         text = (docs / page).read_text(encoding="utf-8")
-        for path in SCRIPTS:
+        named = [path for path in SCRIPTS if f"`bench/fixtures/{path.name}`" in text]
+        assert named, page
+        for path in named:
             script = json.loads(path.read_text(encoding="utf-8"))
             for sentence in script["far"] + script["mic"]:
                 assert sentence in text, (page, sentence)

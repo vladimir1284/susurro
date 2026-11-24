@@ -34,7 +34,7 @@ FRAME_S = 0.1  # envelope resolution
 PRESETS: dict[str, dict] = {
     "1": {"language": "es", "profile": "es-business-industrial", "mode": "business",
           "setup": "headphones", "scripted": True, "minutes": 5,
-          "script": "call_script_es.json"},
+          "script": "call_script_es_2.json"},
     "2": {"language": "es", "profile": "es-business-industrial", "mode": "business",
           "setup": "loudspeakers", "scripted": False, "minutes": 10},
     "3": {"language": "en", "profile": "en-technical-backend", "mode": "technical",
@@ -46,7 +46,7 @@ PRESETS: dict[str, dict] = {
           "setup": "headphones", "scripted": False, "minutes": 30},
     "6": {"language": "es", "profile": "es-business-industrial", "mode": "business",
           "setup": "headphones", "scripted": True, "minutes": 3,
-          "script": "call_script_es_interrupt.json"},
+          "script": "call_script_es_interrupt_2.json"},
 }
 
 #: Defaults for the profile and mode when call 5 is switched to the other language.

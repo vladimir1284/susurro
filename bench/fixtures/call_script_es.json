@@ -1,5 +1,5 @@
 {
-  "note": "Script read on a Google Meet call, in Spanish. far = the interviewer, mic = the candidate. Sentences are scored independently, so extra speech between them is free.",
+  "note": "Script read on a Google Meet call, in Spanish. far = the interviewer, mic = the candidate. Sentences are scored independently, so extra speech between them is free. This is the version read on the 2026-11-15 recording (sessions/meet-test-20261115-193928); scores of that call depend on it, so it stays as it is. New recordings read call_script_es_2.json.",
   "far": [
     "Tenemos una línea de envasado con controladores de dos fabricantes y ninguna telemetría centralizada",
     "Qué se podría instrumentar sin parar la línea",

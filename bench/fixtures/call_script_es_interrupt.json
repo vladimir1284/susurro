@@ -1,5 +1,5 @@
 {
-  "note": "Script read on a call, in Spanish, with two interruptions on purpose (exchange 3 at normal voice, exchange 4 at low voice). far = the interviewer, mic = the candidate (profile es-business-industrial). Sentences are scored independently; an interrupted sentence will score low on the far lane, which is the point.",
+  "note": "Script read on a call, in Spanish, with two interruptions on purpose (exchange 3 at normal voice, exchange 4 at low voice). far = the interviewer, mic = the candidate (profile es-business-industrial). Sentences are scored independently; an interrupted sentence will score low on the far lane, which is the point. This is the version read on the 2026-11-16 recording (sessions/meet-test-20261116-140309, which stops after exchange 3); it stays as it is so that call can be scored. New recordings read call_script_es_interrupt_2.json.",
   "far": [
     "Buenas. Cuéntame: cómo monitorizarías el consumo eléctrico de una planta de tres naves sin parar la producción",
     "Y si el cuadro está lejos del router",

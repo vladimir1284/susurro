@@ -1,0 +1,34 @@
+{
+  "note": "Script read on a call, in Spanish, with two interruptions on purpose (exchange 3 at normal voice, exchange 4 at low voice). far = the interviewer, mic = the candidate (profile es-business-industrial). Sentences are scored independently; an interrupted sentence will score low on the far lane, which is the point.",
+  "far": [
+    "Buenas. Cuéntame: cómo monitorizarías el consumo eléctrico de una planta de tres naves sin parar la producción",
+    "Y si el cuadro está lejos del router",
+    "Mira, mi preocupación es que otro proveedor ya nos instaló algo, que se cayó a las dos semanas, y ahora nadie en la empresa confía en que esto vaya a durar de verdad",
+    "Vale, eso me tranquiliza",
+    "Y cuánto tardarías en tener una primera fase funcionando, más o menos, y qué costaría",
+    "Qué pasa si se cae el enlace con la nube",
+    "Y quién podría ver esos datos, solo yo o también el equipo de mantenimiento",
+    "Qué tendría que hacer yo, aparte de darles acceso a la planta",
+    "Y si después queremos ampliar a otra planta, hay que empezar de cero",
+    "Me convence. Mande la propuesta con las cuatro semanas y el plan de fases, y yo lo hablo con mi director",
+    "Gracias, entonces hablamos la semana que viene"
+  ],
+  "mic": [
+    "Instalaría medidores con salida Modbus TCP en cada cuadro, leyendo en solo lectura, y guardaría todo en TimescaleDB",
+    "Cable Ethernet hasta un switch industrial. El Wi-Fi no lo recomiendo en una planta con tanto ruido",
+    "Perdona que te interrumpa: eso se evita con fases reversibles, la primera solo observa",
+    "Unas cuatro semanas, sin comprometer el presupuesto todavía",
+    "Los datos se guardan localmente en el PLC y se sincronizan cuando vuelve, así que no se pierde ninguna lectura",
+    "Cada persona entra desde el navegador con su propio usuario y ve solo los paneles de su área: mantenimiento ve las alarmas y usted ve los costos",
+    "Muy poco: darnos el plano de las tres naves y un contacto de mantenimiento, y acompañarnos una mañana durante la visita técnica",
+    "No, se agrega leyendo sus controladores con el mismo sistema, y solo se paga la instalación adicional",
+    "Perfecto, se la envío mañana con el calendario y las condiciones, y quedo atento a su confirmación"
+  ],
+  "terms": [
+    "Modbus TCP",
+    "TimescaleDB",
+    "Ethernet",
+    "PLC",
+    "fases reversibles"
+  ]
+}
