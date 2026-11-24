@@ -10,6 +10,7 @@ from core.llm.base import Assistant
 from core.llm.fake import CannedHintGenerator
 from core.llm.openai_compat import OpenAICompatGenerator
 from core.main import (
+    build_assistant,
     build_generator,
     build_memory,
     build_parser,
@@ -87,6 +88,37 @@ class TestConfiguration:
         # shipped backend that could not would leave the console's question
         # box answering "unavailable".
         assert isinstance(build_generator(config), Assistant)
+
+    def test_without_an_assistant_section_the_hint_model_answers(self) -> None:
+        # None tells the server to use the hint generator: one model server,
+        # one cache slot, one prefilled preamble. The tested arrangement.
+        assert build_assistant({"llm": {"backend": "openai"}}) is None
+        assert build_assistant({"llm": {}, "assistant": {}}) is None
+
+    def test_an_assistant_section_overrides_only_what_it_names(self) -> None:
+        assistant = build_assistant(
+            {
+                "llm": {
+                    "backend": "openai",
+                    "base_url": "http://hints:8080",
+                    "model": "small",
+                    "api_key": "k",
+                    "transcript_budget_chars": 5,
+                },
+                "assistant": {"base_url": "http://questions:8082"},
+            }
+        )
+        assert isinstance(assistant, OpenAICompatGenerator)
+        assert assistant.base_url == "http://questions:8082"
+        # Inherited from [llm], so a second server is one line of config.
+        assert (assistant.model, assistant.api_key) == ("small", "k")
+
+    def test_the_example_assistant_section_is_commented_out(self) -> None:
+        # The tested arrangement is one model for everything. Copying the
+        # example must not quietly ask for a second server.
+        from core.server import load_config
+
+        assert build_assistant(load_config(EXAMPLE)) is None
 
     def test_command_line_overrides_the_file(self) -> None:
         args = build_parser().parse_args(["--port", "9999"])

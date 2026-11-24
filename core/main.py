@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from core.bleed import BleedGate
-from core.llm.base import HintGenerator
+from core.llm.base import Assistant, HintGenerator
 from core.server import CONSOLE_ROOT, DEFAULT_PORT, Core, load_config, run
 from core.session import memory
 from core.session.history import HistoryStore
@@ -78,6 +78,40 @@ def build_generator(config: dict[str, Any]) -> HintGenerator:
             temperature=config.get("temperature", 0.3),
         )
     raise SystemExit(f"unknown llm backend {kind!r}: expected 'fake' or 'openai'")
+
+
+#: The connection settings an ``[assistant]`` section may override. Everything
+#: else in ``[llm]`` (the hint window, the memory sizes) is not about which
+#: model answers.
+ASSISTANT_KEYS = ("backend", "base_url", "model", "api_key", "temperature", "chunk_delay_s")
+
+
+def assistant_config(config: dict[str, Any]) -> dict[str, Any] | None:
+    """The model settings for typed questions and their notes, or ``None``.
+
+    ``None`` -- no ``[assistant]`` section -- means the hint model does both,
+    which is the tested arrangement: one model server, one cache slot, one
+    prefilled preamble shared by hints, questions and summaries. A section
+    starts from ``[llm]`` and overrides what it names, so pointing questions at
+    a second server is one line.
+    """
+    section = config.get("assistant")
+    if not section:
+        return None
+    llm = config.get("llm", {})
+    merged = {key: llm[key] for key in ASSISTANT_KEYS if key in llm}
+    merged.update(section)
+    return merged
+
+
+def build_assistant(config: dict[str, Any]) -> Assistant | None:
+    settings = assistant_config(config)
+    if settings is None:
+        return None
+    generator = build_generator(settings)
+    if not isinstance(generator, Assistant):
+        raise SystemExit(f"the [assistant] backend {settings.get('backend')!r} cannot answer")
+    return generator
 
 
 def build_memory(config: dict[str, Any]) -> ConversationMemory:
@@ -184,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         profiles=ProfileStore(settings["profiles"]),
         recognizer=build_recognizer(config.get("stt", {})),
         generator=build_generator(config.get("llm", {})),
+        assistant=build_assistant(config),
         token=token,
         detectors=build_detectors(config.get("vad", {})),
         bleed=build_bleed(config.get("vad", {})),

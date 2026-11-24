@@ -974,8 +974,22 @@ class Core:
         # session -- the audio path is still worth having, and the server may
         # come back -- but it is reported rather than left for the user to
         # discover mid-call.
+        # A separately configured assistant gets the same preamble, at the same
+        # time: its questions and notes start with the hint's system message,
+        # and on its own server nothing else will have put that in the cache.
+        # Its failure is only logged; a question reports its own.
+        prefills = [self.generator.prefill(profile.preamble(), profile.language)]
+        separate = self.assistant
+        if separate is not None and separate is not self.generator and hasattr(
+            separate, "prefill"
+        ):
+            prefills.append(separate.prefill(profile.preamble(), profile.language))
+        results = await asyncio.gather(*prefills, return_exceptions=True)
+        if len(results) > 1 and isinstance(results[1], Exception):
+            log.warning("the assistant's model server did not answer: %s", results[1])
         try:
-            await self.generator.prefill(profile.preamble(), profile.language)
+            if isinstance(results[0], BaseException):
+                raise results[0]
             self._llm_status = "ready"
         except Exception as exc:  # noqa: BLE001 - surfaced to the console
             self._llm_status = "unavailable"

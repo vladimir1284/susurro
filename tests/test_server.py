@@ -1416,6 +1416,30 @@ class TestModelServerStatus:
         assert (await await_phase(console, "configured"))["llm"] == "ready"
         await console.close()
 
+    async def test_a_separate_assistant_is_prefilled_with_the_same_preamble(
+        self, url: str, core: Core
+    ) -> None:
+        # Its answers open with the hint's system message; on its own server,
+        # nothing else would have put the preamble there, and without prefill
+        # the generator would not even know the preamble.
+        core.assistant = CannedHintGenerator()
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        assert core.assistant.prefill_count == 1
+        assert core.assistant.prefilled == core.generator.prefilled
+        assert core.assistant.prefilled_language == "en"
+        await console.close()
+
+    async def test_a_dead_assistant_does_not_mark_the_hint_model_unavailable(
+        self, url: str, core: Core
+    ) -> None:
+        core.assistant = self.DeadGenerator()
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "session.stop"}))
+        assert (await await_phase(console, "configured"))["llm"] == "ready"
+        await console.close()
+
     async def test_status_is_unknown_before_anything_asks(self, core: Core) -> None:
         # Honest about not knowing, rather than claiming readiness it has no
         # evidence for.

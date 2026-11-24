@@ -83,3 +83,14 @@ memory_compact_chars = 8000
 memory_block_chars = 4000
 memory_notes_chars = 20000
 memory_literal_cap_chars = 16000
+
+# Questions typed into the console, and the notes that summarize a long call.
+# Without this section the [llm] model does both, which is the tested setup:
+# one server, one cache slot, one prefilled preamble. Uncomment to send them to
+# a second server instead, e.g. a bigger model that answers slower but better;
+# it starts from [llm] and overrides only what is set here. Its server needs as
+# much context as the memory_* sizes above assume.
+# [assistant]
+# base_url = "http://127.0.0.1:8082"
+# model = "local"
+# temperature = 0.3
