@@ -35,6 +35,8 @@
   <select id="profile" aria-label="Profile"></select>
   <button id="start" type="button">Start</button>
   <button id="hint-button" type="button" disabled>Hint</button>
+  <button id="hints-auto" type="button" aria-pressed="true" disabled
+          title="Whether a hint is written by itself each time the other party stops talking. The Hint button and questions work either way.">auto hints: on</button>
   <button id="stop" type="button" disabled>Stop</button>
   <button id="edit" type="button" disabled>Edit</button>
   <button id="new" type="button">New</button>
@@ -127,6 +129,13 @@
 </section>
 
 <main id="transcript" aria-live="polite" aria-label="Transcript"></main>
+
+<form id="note-form" class="row" autocomplete="off" aria-label="Notes">
+  <label class="visually-hidden" for="note-input">Note</label>
+  <input id="note-input" type="text" maxlength="2000"
+         placeholder="Note to self… (Enter saves it, stamped with the call's time)" disabled>
+  <button id="note-button" type="submit" disabled>Note</button>
+</form>
 
 <section id="ask-panel" aria-label="Questions about the call">
   <div id="ask-thread" aria-live="polite"></div>

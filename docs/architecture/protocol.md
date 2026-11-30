@@ -76,11 +76,12 @@ Bidirectional JSON. No binary frames.
 {"type":"ask.delta","ask_id":"q-4","text":"40k for phase one, "}
 {"type":"ask.end","ask_id":"q-4","reason":"complete","tokens":27,"ttft_ms":1400}
 {"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
+{"type":"note","note_id":"n-3","text":"ask for the RHI sample file","t":734.2}
 {"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational"}]}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
-{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0}
+{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
 ```
 
@@ -142,6 +143,8 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"ask.request","question":"What did they say the budget was?"}
 {"type":"ask.cancel","ask_id":"q-4"}
 {"type":"bleed.set","ratio":3}
+{"type":"hints.auto","enabled":false}
+{"type":"note.add","text":"ask for the RHI sample file"}
 {"type":"session.config","profile_id":"backend-role-acme","language":"en","mode":"conversational"}
 {"type":"session.start"}
 {"type":"session.stop"}
@@ -254,6 +257,18 @@ edited mid-session.
 ([Audio](audio.md#loudspeakers)); `0` means off. `bleed.set` changes it, from `0` to `8`, at
 any time including mid-session, and every console is sent the new `state`. It is not saved.
 
+`hints_auto` says whether a hint starts by itself when the other party stops talking.
+`hints.auto` turns it off and on at any time, mid-session included; every console is sent the
+new `state`, and it is not saved. Turning it off also cancels a speculative hint in flight.
+The hint key (`hint.request`) and questions work either way, because they are asked for.
+
+`note.add` keeps a note the user typed, only during a live session (outside one it is refused
+with `bad_transition`). The core stamps it with `t`, seconds since `session.start`: the clock
+transcript lines carry, so a note sorts among the lines it was written next to. Every console
+is sent it as `note`. A note is at most 2000 characters, and blank ones are refused. A
+recording keeps notes in `user_notes`; the export shows each one where it was typed and lists
+them all again at the end.
+
 `state` reports what the two models are actually doing. `stt` is `loading` while weights
 are being read — a first run downloads them, which takes minutes — and `ready` afterwards.
 `llm` is `unknown` until something has spoken to the model server, then `ready` or
@@ -268,7 +283,7 @@ console with an empty picker.
 A console that connects while a session is live is also sent that session so far: every
 `transcript.final` in order, then, if a hint is being written, its `hint.start` and one
 `hint.delta` carrying the text written up to now, then every question of the session with
-its answer so far, and a `context` report. A phone whose screen locked mid-call
+its answer so far, every note, and a `context` report. A phone whose screen locked mid-call
 comes back with the conversation instead of a blank page. Partials are not replayed. An
 event broadcast in the instant between connecting and the replay can arrive twice.
 

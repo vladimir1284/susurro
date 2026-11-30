@@ -22,6 +22,7 @@ from core.session.history import (
     Line,
     Question,
     Recording,
+    UserNote,
     now,
     render_markdown,
 )
@@ -135,7 +136,7 @@ class TestStorage:
     def test_the_file_is_readable_json(self, store: HistoryStore, tmp_path: Path) -> None:
         store.save(recording())
         written = json.loads((tmp_path / "2026-11-13T10-00-00Z.json").read_text())
-        assert written["schema"] == SCHEMA_VERSION == 2
+        assert written["schema"] == SCHEMA_VERSION == 3
         assert written["profile_id"] == "en-technical-backend"
 
     def test_a_version_1_file_still_loads(
@@ -266,3 +267,38 @@ class TestQuestionsInTheExport:
         loaded = store.load(subject.session_id)
         assert loaded.questions == subject.questions
         assert loaded.notes == subject.notes
+
+
+class TestUserNotes:
+    def test_they_round_trip(self, tmp_path: Path) -> None:
+        store = HistoryStore(tmp_path, enabled=True)
+        subject = recording()
+        subject.user_notes.append(UserNote(note_id="n-1", text="fix RHI", t=75.0))
+        store.save(subject)
+        loaded = store.load(subject.session_id)
+        assert loaded.user_notes == [UserNote(note_id="n-1", text="fix RHI", t=75.0)]
+        assert store.list_sessions()[0]["user_notes"] == 1
+
+    def test_an_older_file_loads_without_them(self, tmp_path: Path) -> None:
+        raw = recording().to_dict()
+        raw["schema"] = 2
+        del raw["user_notes"]
+        (tmp_path / "old.json").write_text(json.dumps(raw | {"session_id": "old"}))
+        assert HistoryStore(tmp_path, enabled=True).load("old").user_notes == []
+
+    def test_the_export_shows_a_note_where_it_was_typed_and_lists_them(self) -> None:
+        subject = recording()
+        subject.lines.append(Line(lane="far", text="First", t=10.0, dur=1, seq=1))
+        subject.lines.append(Line(lane="far", text="Second", t=80.0, dur=1, seq=2))
+        subject.user_notes.append(UserNote(note_id="n-1", text="fix RHI", t=75.0))
+        rendered = render_markdown(subject)
+        body = rendered.split("## Your notes")[0]
+        assert body.index("First") < body.index("Note [1:15]") < body.index("Second")
+        assert "- [1:15] fix RHI" in rendered.split("## Your notes")[1]
+
+    def test_a_session_with_only_notes_is_not_empty(self) -> None:
+        subject = recording()
+        subject.user_notes.append(UserNote(note_id="n-1", text="fix RHI", t=3700.0))
+        rendered = render_markdown(subject)
+        assert "Nothing was said" not in rendered
+        assert "[1:01:40]" in rendered

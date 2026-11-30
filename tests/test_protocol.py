@@ -461,3 +461,39 @@ class TestBleedSet:
     def test_rejects_what_is_not_a_number(self, raw: str) -> None:
         with pytest.raises(p.MalformedMessage, match="must be a number"):
             p.parse_console_command('{"type":"bleed.set","ratio":' + raw + "}")
+
+
+class TestHintsAuto:
+    def test_parses(self) -> None:
+        command = p.parse_console_command('{"type":"hints.auto","enabled":false}')
+        assert command == p.HintsAuto(enabled=False)
+
+    @pytest.mark.parametrize("raw", ['"false"', "0", "null"])
+    def test_enabled_must_be_a_boolean(self, raw: str) -> None:
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command('{"type":"hints.auto","enabled":' + raw + "}")
+
+    def test_state_carries_it(self) -> None:
+        event = json.loads(
+            p.state("live", "ready", "ready", {"mic": "up", "far": "up"}, hints_auto=False)
+        )
+        assert event["hints_auto"] is False
+
+
+class TestNoteAdd:
+    def test_parses_and_trims(self) -> None:
+        command = p.parse_console_command('{"type":"note.add","text":"  fix RHI  "}')
+        assert command == p.NoteAdd(text="fix RHI")
+
+    def test_a_blank_note_is_refused(self) -> None:
+        with pytest.raises(p.MalformedMessage, match="blank"):
+            p.parse_console_command('{"type":"note.add","text":"   "}')
+
+    def test_a_long_note_is_refused(self) -> None:
+        text = "x" * (p.MAX_NOTE_CHARS + 1)
+        with pytest.raises(p.MalformedMessage, match="at most"):
+            p.parse_console_command(json.dumps({"type": "note.add", "text": text}))
+
+    def test_the_event_carries_its_time(self) -> None:
+        event = json.loads(p.note("n-1", "fix RHI", 12.5))
+        assert event == {"type": "note", "note_id": "n-1", "text": "fix RHI", "t": 12.5}

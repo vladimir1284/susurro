@@ -48,6 +48,10 @@ MAX_QUESTION_CHARS: Final = 2000
 #: which is headphones' job, not a ratio's.
 MAX_BLEED_RATIO: Final = 8.0
 
+#: Longest note the console may add. A note is typed mid-call to remember one
+#: thing; the cap is the question's, for the same reason.
+MAX_NOTE_CHARS: Final = 2000
+
 #: The only audio format the core accepts. Both values are fixed rather than
 #: negotiated: 16 kHz is what the speech models consume, and a 20 ms frame is
 #: what the voice activity detector steps on.
@@ -355,6 +359,12 @@ def ask_end(
     return json.dumps(event)
 
 
+def note(note_id: str, text: str, t: float) -> str:
+    """A note the user added, at ``t`` seconds on the session timeline: the
+    clock transcript lines are stamped with, so it sorts among them."""
+    return json.dumps({"type": "note", "note_id": note_id, "text": text, "t": t})
+
+
 def context(notes: int, literal_lines: int, compacting: bool, omitted: bool) -> str:
     """What a question would be given right now.
 
@@ -415,7 +425,12 @@ def export(session_id: str, markdown: str) -> str:
 
 
 def state(
-    session: str, stt: str, llm: str, lanes: dict[str, str], bleed_ratio: float = 0.0
+    session: str,
+    stt: str,
+    llm: str,
+    lanes: dict[str, str],
+    bleed_ratio: float = 0.0,
+    hints_auto: bool = True,
 ) -> str:
     unknown = set(lanes) - LANES
     if unknown:
@@ -423,7 +438,7 @@ def state(
     return json.dumps(
         {
             "type": "state", "session": session, "stt": stt, "llm": llm,
-            "lanes": lanes, "bleed_ratio": bleed_ratio,
+            "lanes": lanes, "bleed_ratio": bleed_ratio, "hints_auto": hints_auto,
         }
     )
 
@@ -510,6 +525,25 @@ class BleedSet:
     """
 
     ratio: float
+
+
+@dataclass(frozen=True, slots=True)
+class HintsAuto:
+    """Whether a hint starts by itself when the other party stops talking.
+
+    Off, the far lane's end of turn no longer writes a hint; the hint key and
+    questions still work, because those are asked for. Settable mid-call: a
+    stream of suggestions nobody wants is noticed once the call has started.
+    """
+
+    enabled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class NoteAdd:
+    """Something the user typed to remember, stamped on the session timeline."""
+
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -621,6 +655,8 @@ ConsoleCommand = (
     | AskRequest
     | AskCancel
     | BleedSet
+    | HintsAuto
+    | NoteAdd
     | DevicesOpen
     | DevicesClose
     | DevicesSelect
@@ -647,6 +683,8 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "ask.request": frozenset({"type", "question"}),
     "ask.cancel": frozenset({"type", "ask_id"}),
     "bleed.set": frozenset({"type", "ratio"}),
+    "hints.auto": frozenset({"type", "enabled"}),
+    "note.add": frozenset({"type", "text"}),
     "devices.open": frozenset({"type"}),
     "devices.close": frozenset({"type"}),
     "devices.select": frozenset({"type", "lane", "source"}),
@@ -706,6 +744,17 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
         if not 0 <= ratio <= MAX_BLEED_RATIO:
             raise MalformedMessage(f"ratio must be between 0 and {MAX_BLEED_RATIO:g}")
         return BleedSet(ratio=float(ratio))
+    if kind == "hints.auto":
+        return HintsAuto(enabled=_require(obj, "enabled", bool))
+    if kind == "note.add":
+        text = _require(obj, "text", str).strip()
+        if not text:
+            raise MalformedMessage("note must not be blank")
+        if len(text) > MAX_NOTE_CHARS:
+            raise MalformedMessage(
+                f"note is {len(text)} characters; at most {MAX_NOTE_CHARS} are accepted"
+            )
+        return NoteAdd(text=text)
     if kind == "devices.open":
         return DevicesOpen()
     if kind == "devices.close":

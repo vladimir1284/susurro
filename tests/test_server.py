@@ -2173,3 +2173,124 @@ class TestCompaction:
         await await_phase(console, "live")
         assert core.memory.notes == [] and core.memory.lines == []
         await console.close()
+
+
+class TestHintsAuto:
+    async def test_it_is_on_by_default_and_reported(self, url: str) -> None:
+        ws = await websockets.connect(f"{url}/console?token={TOKEN}")
+        state = await drain(ws, "state")
+        assert state["hints_auto"] is True
+        await ws.close()
+
+    async def test_off_stops_speculative_hints(self, url: str, core: Core) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "hints.auto", "enabled": False}))
+        assert (await drain(console, "state"))["hints_auto"] is False
+        await say(core, "So what do you think?")
+        await core.speculate()
+        assert core.state.active_hint is None
+        await console.close()
+
+    async def test_off_still_answers_the_hint_key(self, url: str, core: Core) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "hints.auto", "enabled": False}))
+        await drain(console, "state")
+        await console.send(json.dumps({"type": "hint.request", "mode": "conversational"}))
+        assert (await drain(console, "hint.end"))["reason"] == "complete"
+        await console.close()
+
+    async def test_off_cancels_a_speculative_hint_in_flight(
+        self, url: str, core: Core
+    ) -> None:
+        core.generator.chunk_delay_s = 0.3
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await say(core, "So what do you think?")
+        await core.start_hint("conversational", "speculative")
+        await drain(console, "hint.start")
+        await console.send(json.dumps({"type": "hints.auto", "enabled": False}))
+        assert (await drain(console, "hint.end"))["reason"] == "cancelled"
+        await console.close()
+
+    async def test_on_again_resumes(self, url: str, core: Core) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "hints.auto", "enabled": False}))
+        await drain(console, "state")
+        await console.send(json.dumps({"type": "hints.auto", "enabled": True}))
+        await drain(console, "state")
+        await say(core, "So what do you think?")
+        await core.speculate()
+        assert (await drain(console, "hint.start"))["trigger"] == "speculative"
+        await console.close()
+
+
+class TestUserNotes:
+    @pytest.fixture
+    def recorded(self, tmp_path: Path, core: Core) -> HistoryStore:
+        core.history = HistoryStore(tmp_path, enabled=True)
+        return core.history
+
+    async def test_a_note_needs_a_live_session(self, url: str) -> None:
+        console = await open_console(url)
+        await console.send(json.dumps({"type": "note.add", "text": "fix RHI"}))
+        assert (await recv_json(console))["code"] == "bad_transition"
+        await console.close()
+
+    async def test_a_note_is_stamped_on_the_session_clock(
+        self, url: str, core: Core
+    ) -> None:
+        now = [100.0]
+        core.clock = lambda: now[0]
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        now[0] = 175.5
+        await console.send(json.dumps({"type": "note.add", "text": "fix RHI"}))
+        note = await drain(console, "note")
+        assert note["text"] == "fix RHI"
+        assert note["t"] == pytest.approx(175.5 - core._session_t0)
+        await console.close()
+
+    async def test_every_console_gets_it_and_a_late_one_too(
+        self, url: str, core: Core
+    ) -> None:
+        first = await open_console(url)
+        await go_live(first, "en-technical-backend", "en", "conversational")
+        second = await open_console(url)
+        await first.send(json.dumps({"type": "note.add", "text": "fix RHI"}))
+        assert (await drain(first, "note"))["note_id"] == "n-1"
+        assert (await drain(second, "note"))["note_id"] == "n-1"
+        late = await websockets.connect(f"{url}/console?token={TOKEN}")
+        assert (await drain(late, "note"))["text"] == "fix RHI"
+        for ws in (first, second, late):
+            await ws.close()
+
+    async def test_notes_are_recorded_even_with_nothing_said(
+        self, url: str, core: Core, recorded: HistoryStore
+    ) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "note.add", "text": "fix RHI"}))
+        await drain(console, "note")
+        await console.send(json.dumps({"type": "session.stop"}))
+        await await_phase(console, "configured")
+        session_id = recorded.list_sessions()[0]["session_id"]
+        notes = recorded.load(session_id).user_notes
+        assert [note.text for note in notes] == ["fix RHI"]
+        await console.close()
+
+    async def test_a_new_session_starts_without_the_old_notes(
+        self, url: str, core: Core
+    ) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "note.add", "text": "fix RHI"}))
+        await drain(console, "note")
+        await console.send(json.dumps({"type": "session.stop"}))
+        await await_phase(console, "configured")
+        await console.send(json.dumps({"type": "session.start"}))
+        await await_phase(console, "live")
+        assert core._user_notes == []
+        await console.close()

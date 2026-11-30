@@ -2,8 +2,8 @@
 // in state.js, which has no DOM and is tested on its own.
 
 import {
-  apply, bleedStep, BLEED_STEPS, initial, isLive, laneHealth, linkText, medianLatency, meterPercent,
-  meterZone, pendingAsk, probeView, reasonText, sourcesFor, speaker,
+  apply, bleedStep, BLEED_STEPS, clock, initial, isLive, laneHealth, linkText, medianLatency,
+  meterPercent, meterZone, pendingAsk, probeView, reasonText, sourcesFor, speaker, timeline,
 } from "./state.js";
 
 const params = new URLSearchParams(location.search);
@@ -26,6 +26,10 @@ const el = {
   errors: document.getElementById("errors"),
   start: document.getElementById("start"),
   hint: document.getElementById("hint-button"),
+  hintsAuto: document.getElementById("hints-auto"),
+  noteForm: document.getElementById("note-form"),
+  noteInput: document.getElementById("note-input"),
+  noteButton: document.getElementById("note-button"),
   stop: document.getElementById("stop"),
   edit: document.getElementById("edit"),
   new: document.getElementById("new"),
@@ -177,6 +181,10 @@ function render() {
   el.start.disabled = !state.connected || isLive(state) || !selectedProfile();
   el.stop.disabled = !state.connected || !isLive(state);
   el.hint.disabled = !state.connected || !isLive(state);
+  renderHintsAuto();
+  const canNote = state.connected && isLive(state);
+  el.noteInput.disabled = !canNote;
+  el.noteButton.disabled = !canNote;
   const canAsk = state.connected && isLive(state);
   el.askInput.disabled = !canAsk;
   el.askButton.disabled = !canAsk;
@@ -544,7 +552,8 @@ function renderTranscript() {
   const pinned =
     el.transcript.scrollHeight - el.transcript.scrollTop - el.transcript.clientHeight < 40;
 
-  const rows = state.lines.map((line) => utterance(line.lane, line.text, false));
+  const rows = timeline(state).map((row) =>
+    row.kind === "note" ? noteRow(row.note) : utterance(row.line.lane, row.line.text, false));
   for (const lane of ["far", "mic"]) {
     const partial = state.partials[lane];
     if (partial) rows.push(utterance(lane, partial.text, true));
@@ -569,6 +578,30 @@ function utterance(lane, text, partial) {
 
   row.append(who, what);
   return row;
+}
+
+function noteRow(note) {
+  const row = document.createElement("div");
+  row.className = "utterance note";
+
+  const when = document.createElement("span");
+  when.className = "who";
+  when.textContent = `note ${clock(note.t)}`;
+
+  const what = document.createElement("span");
+  what.className = "what";
+  what.textContent = note.text;
+
+  row.append(when, what);
+  return row;
+}
+
+function renderHintsAuto() {
+  const known = state.hintsAuto != null;
+  el.hintsAuto.textContent = !known ? "auto hints –" : `auto hints: ${state.hintsAuto ? "on" : "off"}`;
+  el.hintsAuto.setAttribute("aria-pressed", String(Boolean(state.hintsAuto)));
+  el.hintsAuto.dataset.off = String(known && !state.hintsAuto);
+  el.hintsAuto.disabled = !state.connected || !known;
 }
 
 function renderAsks() {
@@ -746,6 +779,22 @@ el.editorSave.addEventListener("click", () => {
   });
 });
 el.hint.addEventListener("click", () => send({ type: "hint.request", mode: hintMode() }));
+el.hintsAuto.addEventListener("click", () =>
+  send({ type: "hints.auto", enabled: !state.hintsAuto }),
+);
+
+el.noteForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = el.noteInput.value.trim();
+  if (!text || !isLive(state)) return;
+  send({ type: "note.add", text });
+  el.noteInput.value = "";
+});
+
+// Same as the question box: Escape gives Space back to the hint key.
+el.noteInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") el.noteInput.blur();
+});
 
 el.askForm.addEventListener("submit", (event) => {
   event.preventDefault();

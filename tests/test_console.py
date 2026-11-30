@@ -1336,3 +1336,101 @@ class TestAudioPanel:
         page.goto(f"{url}/?token={TOKEN}")
         expect(page.locator("#session-pill")).to_have_text("idle")
         expect(page.locator("#audio")).to_be_hidden()
+
+
+class TestNotesViewModel:
+    @pytest.fixture
+    def run_js(self, page: Page, live_console):
+        url, _ = live_console
+        page.goto(url)
+
+        def run(body: str, events: list[dict]):
+            return page.evaluate(
+                """async ([body, events]) => {
+                    const m = await import('./state.js');
+                    let state = m.initial();
+                    for (const event of events) state = m.apply(state, event);
+                    return new Function('state', 'm', body)(state, m);
+                }""",
+                [body, events],
+            )
+
+        return run
+
+    @staticmethod
+    def final(text: str, t: float, seq: int, lane: str = "far") -> dict:
+        return {"type": "transcript.final", "lane": lane, "text": text, "t": t, "dur": 1, "seq": seq}
+
+    def test_a_note_sits_after_the_last_line_before_it(self, run_js) -> None:
+        events = [
+            self.final("one", 1, 1),
+            self.final("three", 30, 2),
+            # Lanes finalize out of time order; the line stays where it arrived.
+            self.final("two", 10, 1, lane="mic"),
+            {"type": "note", "note_id": "n-1", "text": "N", "t": 20},
+        ]
+        body = "return m.timeline(state).map(r => r.kind === 'note' ? r.note.text : r.line.text)"
+        assert run_js(body, events) == ["one", "three", "two", "N"]
+
+    def test_a_note_before_any_line_comes_first(self, run_js) -> None:
+        events = [
+            {"type": "note", "note_id": "n-1", "text": "N", "t": 0.5},
+            self.final("one", 1, 1),
+        ]
+        body = "return m.timeline(state).map(r => r.kind)"
+        assert run_js(body, events) == ["note", "line"]
+
+    def test_a_replayed_note_is_not_shown_twice(self, run_js) -> None:
+        note = {"type": "note", "note_id": "n-1", "text": "N", "t": 5}
+        assert run_js("return state.notes.length", [note, note]) == 1
+
+    def test_leaving_the_session_clears_notes(self, run_js) -> None:
+        events = [
+            {"type": "note", "note_id": "n-1", "text": "N", "t": 5},
+            {"type": "state", "session": "configured", "stt": "ready", "llm": "ready",
+             "lanes": {"mic": "down", "far": "down"}},
+        ]
+        assert run_js("return state.notes.length", events) == 0
+
+    def test_clock(self, run_js) -> None:
+        assert run_js("return [m.clock(75), m.clock(3700), m.clock(0)]", []) == [
+            "1:15", "1:01:40", "0:00",
+        ]
+
+
+class TestNotesAndAutoHintsPage:
+    def go_live(self, page: Page, url: str) -> None:
+        page.goto(f"{url}/?token={TOKEN}&profile=en-technical-backend&mode=conversational")
+        expect(page.locator("#start")).to_be_enabled()
+        page.locator("#start").click()
+        expect(page.locator("#session-pill")).to_have_text("live")
+
+    def test_a_note_is_kept_and_shown_with_its_time(self, page: Page, live_console) -> None:
+        url, core = live_console
+        page.goto(f"{url}/?token={TOKEN}&profile=en-technical-backend")
+        expect(page.locator("#note-input")).to_be_disabled()
+        self.go_live(page, url)
+        page.locator("#note-input").fill("fix the RHI cut")
+        page.locator("#note-input").press("Enter")
+        expect(page.locator(".utterance.note .what")).to_have_text("fix the RHI cut")
+        expect(page.locator(".utterance.note .who")).to_contain_text("note 0:")
+        expect(page.locator("#note-input")).to_have_value("")
+        assert [note.text for note in core._user_notes] == ["fix the RHI cut"]
+
+    def test_space_typed_in_a_note_is_text_not_a_hint(self, page: Page, live_console) -> None:
+        url, core = live_console
+        self.go_live(page, url)
+        page.locator("#note-input").type("two words")
+        expect(page.locator("#note-input")).to_have_value("two words")
+        assert core.state.active_hint is None
+
+    def test_auto_hints_toggle(self, page: Page, live_console) -> None:
+        url, core = live_console
+        page.goto(f"{url}/?token={TOKEN}&profile=en-technical-backend")
+        expect(page.locator("#hints-auto")).to_have_text("auto hints: on")
+        page.locator("#hints-auto").click()
+        expect(page.locator("#hints-auto")).to_have_text("auto hints: off")
+        assert core.hints_auto is False
+        page.locator("#hints-auto").click()
+        expect(page.locator("#hints-auto")).to_have_text("auto hints: on")
+        assert core.hints_auto is True

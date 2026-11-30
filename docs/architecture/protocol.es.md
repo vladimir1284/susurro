@@ -78,11 +78,12 @@ JSON bidireccional. Sin tramas binarias.
 {"type":"ask.delta","ask_id":"q-4","text":"40k para la fase uno, "}
 {"type":"ask.end","ask_id":"q-4","reason":"complete","tokens":27,"ttft_ms":1400}
 {"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
+{"type":"note","note_id":"n-3","text":"pedir el fichero de muestra RHI","t":734.2}
 {"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational"}]}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
-{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0}
+{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
 ```
 
@@ -146,6 +147,8 @@ Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
 {"type":"ask.request","question":"¿Qué presupuesto dijeron?"}
 {"type":"ask.cancel","ask_id":"q-4"}
 {"type":"bleed.set","ratio":3}
+{"type":"hints.auto","enabled":false}
+{"type":"note.add","text":"pedir el fichero de muestra RHI"}
 {"type":"session.config","profile_id":"backend-role-acme","language":"es","mode":"conversational"}
 {"type":"session.start"}
 {"type":"session.stop"}
@@ -265,6 +268,19 @@ perfiles se pueden editar a mitad de sesión.
 cualquier momento, también con la sesión en marcha, y todas las consolas reciben el nuevo
 `state`. No se guarda.
 
+`hints_auto` dice si una sugerencia empieza sola cuando la otra parte deja de hablar.
+`hints.auto` la apaga y la enciende en cualquier momento, también con la sesión en marcha;
+todas las consolas reciben el nuevo `state`, y no se guarda. Apagarla también cancela una
+sugerencia especulativa en curso. La tecla de sugerencia (`hint.request`) y las preguntas
+funcionan igual, porque se piden a propósito.
+
+`note.add` guarda una nota que el usuario escribió, solo con una sesión en marcha (fuera de
+ella se rechaza con `bad_transition`). El núcleo le pone `t`, segundos desde `session.start`:
+el mismo reloj de las líneas de transcripción, así que la nota queda entre las líneas junto a
+las que se escribió. Todas las consolas la reciben como `note`. Una nota tiene como máximo
+2000 caracteres, y las vacías se rechazan. Una grabación guarda las notas en `user_notes`; la
+exportación muestra cada una donde se escribió y las vuelve a listar todas al final.
+
 `state` informa de lo que están haciendo realmente los dos modelos. `stt` es `loading`
 mientras se leen los pesos —la primera ejecución los descarga, lo que tarda minutos— y
 `ready` después. `llm` es `unknown` hasta que algo ha hablado con el servidor del modelo, y
@@ -279,7 +295,7 @@ registra: un fichero malo no debe dejar la consola con un selector vacío.
 A una consola que se conecta mientras hay una sesión en vivo se le envía además esa sesión
 hasta ahora: cada `transcript.final` en orden y, si se está escribiendo una sugerencia, su
 `hint.start` y un único `hint.delta` con el texto escrito hasta el momento, luego cada
-pregunta de la sesión con su respuesta hasta ahora, y un informe `context`. Un teléfono
+pregunta de la sesión con su respuesta hasta ahora, cada nota, y un informe `context`. Un teléfono
 cuya pantalla se bloqueó a mitad de la llamada vuelve con la conversación en lugar de una
 página en blanco. Los parciales no se reenvían. Un evento emitido justo entre la conexión y
 la repetición puede llegar dos veces.

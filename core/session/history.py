@@ -7,8 +7,8 @@ that is easy to find and delete, and the console says when it is happening.
 
 A recorded session is one JSON file: the profile it used, when it ran, the
 committed transcript, the hints with the metrics they came with, the questions
-typed into the console with their answers, and the notes the assistant
-summarized the conversation into. The notes are kept so that an answer can be
+typed into the console with their answers, the notes the user typed during
+the call, and the notes the assistant summarized the conversation into. The notes are kept so that an answer can be
 checked afterwards against what the model was actually given. JSON
 because it is the lossless form; Markdown is rendered from it on demand, since
 a format you can regenerate is not worth storing twice.
@@ -25,9 +25,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-#: 2 added ``questions`` and ``notes``. A version 1 file still loads, with
-#: neither.
-SCHEMA_VERSION = 2
+#: 2 added ``questions`` and ``notes``; 3 added ``user_notes``. Older files
+#: still load, without what they lack.
+SCHEMA_VERSION = 3
 
 
 class HistoryError(Exception):
@@ -70,6 +70,20 @@ class Question:
 
 
 @dataclass(frozen=True, slots=True)
+class UserNote:
+    """Something the user typed during the call to remember.
+
+    ``t`` is on the transcript's clock (seconds since the session started), so
+    a note sorts among the lines it was written next to, and a later pass over
+    the audio can find what was being said when it was typed.
+    """
+
+    note_id: str
+    text: str
+    t: float
+
+
+@dataclass(frozen=True, slots=True)
 class ContextNote:
     """A summary the assistant wrote, and the transcript lines it covers."""
 
@@ -94,6 +108,7 @@ class Recording:
     #: The notes as they stood when the recording was last written. Replaced
     #: rather than appended to, because a merge replaces notes too.
     notes: list[ContextNote] = field(default_factory=list)
+    user_notes: list[UserNote] = field(default_factory=list)
     ended_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -109,6 +124,7 @@ class Recording:
             "hints": [asdict(hint) for hint in self.hints],
             "questions": [asdict(question) for question in self.questions],
             "notes": [asdict(note) for note in self.notes],
+            "user_notes": [asdict(note) for note in self.user_notes],
         }
 
     @classmethod
@@ -127,6 +143,7 @@ class Recording:
                 hints=[Hint(**hint) for hint in raw.get("hints", [])],
                 questions=[Question(**q) for q in raw.get("questions", [])],
                 notes=[ContextNote(**note) for note in raw.get("notes", [])],
+                user_notes=[UserNote(**note) for note in raw.get("user_notes", [])],
             )
         except (KeyError, TypeError) as exc:
             raise HistoryError(f"{source}: not a readable recording: {exc}") from exc
@@ -134,6 +151,14 @@ class Recording:
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def clock(seconds: float) -> str:
+    """``m:ss`` since the session started, or ``h:mm:ss`` past an hour."""
+    whole = max(0, int(seconds))
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
 def render_markdown(recording: Recording) -> str:
@@ -152,7 +177,9 @@ def render_markdown(recording: Recording) -> str:
         "## Transcript",
         "",
     ]
-    if not recording.lines and not recording.hints and not recording.questions:
+    if not (
+        recording.lines or recording.hints or recording.questions or recording.user_notes
+    ):
         out.append("_Nothing was said._")
         return "\n".join(out) + "\n"
 
@@ -169,9 +196,17 @@ def render_markdown(recording: Recording) -> str:
         (question.at, 2, index, question)
         for index, question in enumerate(recording.questions)
     ]
+    # A note sorts before a line stamped at the same moment: it was typed
+    # about what came before, not about the sentence that follows.
+    events += [
+        (note.t, -1, index, note) for index, note in enumerate(recording.user_notes)
+    ]
 
     for *_, event in sorted(events, key=lambda item: item[:3]):
-        if isinstance(event, Line):
+        if isinstance(event, UserNote):
+            out.append(f"> **Note [{clock(event.t)}]:** {event.text}")
+            out.append("")
+        elif isinstance(event, Line):
             who = "**Them:**" if event.lane == "far" else "**You:**"
             out.append(f"{who} {event.text}")
             out.append("")
@@ -192,6 +227,12 @@ def render_markdown(recording: Recording) -> str:
             for chunk in event.text.strip().splitlines():
                 out.append(f"> {chunk}")
             out.append("")
+    if recording.user_notes:
+        # Again, on their own: what a review after the call starts from.
+        out += ["## Your notes", ""]
+        for note in recording.user_notes:
+            out.append(f"- [{clock(note.t)}] {note.text}")
+        out.append("")
     if recording.notes:
         # What the assistant was working from when it answered. At the end
         # rather than interleaved: a note is written minutes after the lines
@@ -267,6 +308,7 @@ class HistoryStore:
                     "lines": len(recording.lines),
                     "hints": len(recording.hints),
                     "questions": len(recording.questions),
+                    "user_notes": len(recording.user_notes),
                 }
             )
         return sorted(summaries, key=lambda item: item["started_at"], reverse=True)

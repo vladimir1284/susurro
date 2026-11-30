@@ -11,6 +11,7 @@
   --you: #8aa6ff;
   --hint: #ffd37f;
   --ask: #c8b6ff;
+  --note: #b8e08a;
   --error: #ff8a8a;
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -245,6 +246,22 @@ select:disabled { opacity: 0.4; }
    what tells you the thing is working. */
 .utterance.partial .what { color: var(--muted); font-style: italic; }
 
+/* The user's own notes, in the transcript where they were typed. */
+.utterance.note .who { color: var(--note); min-width: 72px; }
+.utterance.note .what { color: var(--note); }
+
+/* Notes are typed mid-call: one line, always there, out of the way. */
+#note-form {
+  display: flex;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+/* Off is the state worth noticing: it means suggestions will not come. */
+#hints-auto[data-off="true"] { color: var(--muted); border-style: dashed; }
+
 #hint-panel {
   background: var(--panel);
   border-top: 1px solid var(--line);
@@ -302,7 +319,8 @@ select:disabled { opacity: 0.4; }
 .ask[data-state="error"] .a { color: var(--error); }
 
 #ask-form { display: flex; gap: 8px; margin-top: 4px; }
-#ask-input {
+#ask-input,
+#note-input {
   flex: 1;
   min-width: 0;
   min-height: 44px;

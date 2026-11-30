@@ -22,6 +22,9 @@ export const EMPTY = Object.freeze({
   // times the far lane is taken for the speakers and silenced. 0 is off. Null
   // until the core reports it.
   bleedRatio: null,
+  // Whether a hint starts by itself when the other party stops talking. Null
+  // until the core reports it.
+  hintsAuto: null,
   // What the two models are actually doing, as the core reports it.
   stt: "ready",
   llm: "unknown",
@@ -33,6 +36,9 @@ export const EMPTY = Object.freeze({
   // Questions typed into the console and their answers, oldest first. Unlike
   // hints, a cancelled or failed answer stays: it was asked for on purpose.
   asks: [],
+  // Notes the user typed during the call, oldest first: { id, text, t } with
+  // t on the transcript's clock, so they sort among the lines.
+  notes: [],
   // What a question would be given right now, as the core reports it: how many
   // notes summarize the oldest part of the call, whether a summary is being
   // written, and whether lines are being left out because summarizing fell
@@ -97,6 +103,7 @@ export function apply(state, event) {
         session: event.session,
         lanes: { ...event.lanes },
         bleedRatio: event.bleed_ratio ?? state.bleedRatio,
+        hintsAuto: event.hints_auto ?? state.hintsAuto,
         stt: event.stt,
         llm: event.llm,
         // Leaving a live session clears what was said. The transcript belongs
@@ -108,6 +115,7 @@ export function apply(state, event) {
               partials: { mic: null, far: null },
               hint: null,
               asks: [],
+              notes: [],
               context: null,
             }
           : {}),
@@ -216,6 +224,14 @@ export function apply(state, event) {
         ttft_ms: event.ttft_ms,
       }));
 
+    case "note":
+      // A console that reconnects is sent every note again.
+      if (state.notes.some((note) => note.id === event.note_id)) return state;
+      return {
+        ...state,
+        notes: [...state.notes, { id: event.note_id, text: event.text, t: event.t }],
+      };
+
     case "devices":
       return {
         ...state,
@@ -264,6 +280,36 @@ function updateAsk(state, id, change) {
 export function pendingAsk(state) {
   const last = state.asks.at(-1);
   return last && !last.done ? last : null;
+}
+
+// Transcript lines and notes in one list. Lines keep the order they arrived in
+// (finals of the two lanes do not arrive in time order, and reordering them
+// under the reader would be worse); each note goes after the last line that
+// started no later than it was typed.
+export function timeline(state) {
+  const after = new Map();
+  for (const note of state.notes) {
+    let index = -1;
+    state.lines.forEach((line, i) => {
+      if (line.t <= note.t) index = i;
+    });
+    after.set(index, [...(after.get(index) ?? []), note]);
+  }
+  const rows = (after.get(-1) ?? []).map((note) => ({ kind: "note", note }));
+  state.lines.forEach((line, i) => {
+    rows.push({ kind: "line", line });
+    for (const note of after.get(i) ?? []) rows.push({ kind: "note", note });
+  });
+  return rows;
+}
+
+// m:ss since the session started, or h:mm:ss past an hour.
+export function clock(seconds) {
+  const whole = Math.max(0, Math.floor(seconds ?? 0));
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const s = String(whole % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
 export function speaker(lane) {

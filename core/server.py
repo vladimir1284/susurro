@@ -49,6 +49,7 @@ from core.session.history import (
     Line,
     Question,
     Recording,
+    UserNote,
     now,
     render_markdown,
 )
@@ -223,6 +224,10 @@ class Core:
     speculate_min_words: int = 0
     speculate_min_turn_s: float = 0.0
     speculate_skip_while_user_speaks: bool = False
+    #: Whether a hint starts by itself at the end of the other party's turn.
+    #: The console turns it off and on mid-call (``hints.auto``); like the
+    #: loudspeaker ratio it outlives a session and is not saved.
+    hints_auto: bool = True
     #: Questions typed into the console. ``None`` uses the hint generator when
     #: it can answer them (both shipped backends can).
     assistant: Assistant | None = None
@@ -287,6 +292,9 @@ class Core:
     #: Questions of the live session, in order, kept so a console that
     #: reconnects gets the thread back and a follow-up gets the last answers.
     _asks: list[_Ask] = field(default_factory=list, init=False)
+    #: Notes the user typed during the live session, for consoles that
+    #: reconnect. The recording keeps its own copy.
+    _user_notes: list[UserNote] = field(default_factory=list, init=False)
     _ask_task: asyncio.Task[None] | None = field(default=None, init=False)
     #: One summary at a time, and only while the model is otherwise idle.
     _compact_task: asyncio.Task[None] | None = field(default=None, init=False)
@@ -405,6 +413,7 @@ class Core:
             llm=self._llm_status,
             lanes=dict(self.state.lanes),
             bleed_ratio=self.bleed.ratio if self.bleed is not None else 0.0,
+            hints_auto=self.hints_auto,
         )
 
     # -- long calls ------------------------------------------------------------ #
@@ -450,10 +459,13 @@ class Core:
         recording = self._recording
         if recording is None or self.history is None or not self.history.enabled:
             return
-        if not recording.lines and not recording.hints:
+        if not (recording.lines or recording.hints or recording.user_notes):
             return
         snapshot = dataclasses.replace(
-            recording, lines=list(recording.lines), hints=list(recording.hints)
+            recording,
+            lines=list(recording.lines),
+            hints=list(recording.hints),
+            user_notes=list(recording.user_notes),
         )
         async with self._checkpoint_lock:
             try:
@@ -789,6 +801,7 @@ class Core:
         live_hint = self.state.active_hint
         hint_text = self._hint_text.get(live_hint, "") if live_hint else ""
         asks = [dataclasses.replace(ask) for ask in self._asks]
+        user_notes = list(self._user_notes)
         await connection.send(self.profiles_event())
         await connection.send(self.state_event())
         if self.devices is not None:
@@ -823,6 +836,8 @@ class Core:
                             tokens=ask.tokens, ttft_ms=ask.ttft_ms,
                         )
                     )
+            for note in user_notes:
+                await connection.send(p.note(note.note_id, note.text, note.t))
             await connection.send(self.context_event())
         try:
             async for message in connection:
@@ -891,6 +906,7 @@ class Core:
                     self.reset_hint_window()
                     self.memory.reset()
                     self._asks.clear()
+                    self._user_notes.clear()
                 case p.HintRequest(mode=mode):
                     await self.request_hint(mode)
                     return
@@ -926,12 +942,40 @@ class Core:
                     else:
                         self.bleed.ratio = ratio
                     log.info("bleed ratio set to %g from the console", ratio)
+                case p.HintsAuto(enabled=enabled):
+                    self.hints_auto = enabled
+                    # Off means now: a hint already being written because the
+                    # other party paused is dropped. One the user asked for
+                    # finishes.
+                    if not enabled and self._hint_trigger == "speculative":
+                        await self.cancel_hint()
+                    log.info("automatic hints %s from the console", "on" if enabled else "off")
+                case p.NoteAdd(text=text):
+                    await self.add_note(text)
+                    return
         except (
             TransitionError, ProfileError, HistoryError, AskUnavailable, DeviceError
         ) as exc:
             await connection.send(p.error(exc.code, str(exc)))
             return
         await self.broadcast(self.state_event())
+
+    async def add_note(self, text: str) -> None:
+        """Keep a note the user typed, stamped on the transcript's clock.
+
+        Refused outside a live session: there is no timeline to put it on, and
+        no recording to keep it in.
+        """
+        if self.state.phase is not SessionPhase.LIVE:
+            raise TransitionError("notes can only be added during a live session")
+        t0 = self._session_t0
+        t = round(self.clock() - t0, 2) if t0 is not None else 0.0
+        note = UserNote(note_id=f"n-{len(self._user_notes) + 1}", text=text, t=t)
+        self._user_notes.append(note)
+        if self._recording is not None:
+            self._recording.user_notes.append(note)
+        await self.broadcast(p.note(note.note_id, note.text, note.t))
+        await self.checkpoint()
 
     def record_hint(
         self,
@@ -970,7 +1014,7 @@ class Core:
         recording, self._recording = self._recording, None
         if recording is None or self.history is None:
             return
-        if not recording.lines and not recording.hints:
+        if not (recording.lines or recording.hints or recording.user_notes):
             # Nothing was said. An empty file for every accidental start would
             # bury the sessions that matter.
             return
@@ -1062,6 +1106,7 @@ class Core:
         self.reset_hint_window()
         self.memory.reset()
         self._asks.clear()
+        self._user_notes.clear()
         self._compact_retry_at = 0.0
         self._compact_failure_reported = False
         self.recognizer.reset()
@@ -1138,6 +1183,8 @@ class Core:
         been emitted yet.
         """
         if not self.state.accepts_audio or self.state.active_hint is not None:
+            return
+        if not self.hints_auto:
             return
         if self.state.active_ask is not None:
             # A question the user typed is being answered. A speculative hint
