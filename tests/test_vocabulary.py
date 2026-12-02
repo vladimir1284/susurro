@@ -24,6 +24,16 @@ class TestExtract:
     def test_words_with_digits_are_kept(self) -> None:
         assert {"ESP32", "STM32"} <= set(extract({"resume": "firmware en ESP32 y STM32"}))
 
+    def test_hyphenated_names_stay_whole(self) -> None:
+        terms = extract({"resume": "comparo MIR-Gen-Miner con FP-Growth en Connect-4"})
+        assert {"MIR-Gen-Miner", "FP-Growth", "Connect-4"} <= set(terms)
+        assert not {"Gen", "Miner", "Growth"} & set(terms)
+
+    def test_single_letters_are_not_terms(self) -> None:
+        terms = extract({"resume": "con Ansel Y. Rodríguez sobre P.O, Q_gen y alfa(n-1) en Chess"})
+        assert {"Ansel", "Chess"} <= set(terms)
+        assert not {"Y", "P", "O", "Q", "n-1"} & set(terms)
+
     def test_plain_lowercase_words_are_not(self) -> None:
         assert extract({"resume": "una línea de envasado con controladores"}) == []
 
