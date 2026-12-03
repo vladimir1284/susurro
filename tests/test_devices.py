@@ -55,7 +55,8 @@ def pactl_output(
     chrome_on: str | None = None,
     default_source: str = CSCTEK_MIC,
     default_sink: str = CSCTEK_SINK,
-) -> tuple[list, list, list, dict]:
+    captures: dict[int, str] | None = None,
+) -> tuple[list, list, list, dict, list]:
     """Shaped like pactl 15.99's JSON: a source's ``monitor_source`` names the
     sink it monitors, and a sink's names its monitor."""
     sink_rows = [
@@ -80,7 +81,13 @@ def pactl_output(
                             "application.process.binary": "chrome"}}
         )
     info = {"default_sink_name": default_sink, "default_source_name": default_source}
-    return sources, sink_rows, sink_inputs, info
+    index_of = {row["name"]: row["index"] for row in sources}
+    source_outputs = [
+        {"index": 300 + i, "source": index_of[name],
+         "properties": {"application.name": "parec", "application.process.id": str(pid)}}
+        for i, (pid, name) in enumerate((captures or {}).items())
+    ]
+    return sources, sink_rows, sink_inputs, info, source_outputs
 
 
 class TestInventory:
@@ -93,7 +100,7 @@ class TestInventory:
         assert inventory.call_sink() == HDMI_SINK
 
     def test_a_source_without_properties_is_still_classified(self) -> None:
-        sources, sinks, inputs, info = pactl_output()
+        sources, sinks, inputs, info, _ = pactl_output()
         for row in sources:
             row.pop("properties")
         inventory = parse_inventory(sources, sinks, inputs, info)
@@ -196,6 +203,8 @@ class FakeSource:
         self._frames = frames
         self._then = then
         self.closed = threading.Event()
+        #: Set by a rig that wants the stream found by process id.
+        self.pid: int | None = None
 
     def frames(self) -> Iterator[bytes]:
         yield from self._frames
@@ -267,6 +276,7 @@ class Rig:
         def open_source(name: str) -> FakeSource:
             self.opened.append(name)
             source = FakeSource([frame()] * 5, then=self.behaviour.get(name, "block"))
+            source.pid = 1000 + len(self.opened)
             self.sources.setdefault(name, []).append(source)
             return source
 
@@ -312,6 +322,40 @@ class TestDeviceManager:
         assert rig.sink.events == [("open", "mic")]  # the lane itself stays up
         statuses = [e["lanes"]["mic"]["status"] for e in rig.published if e["type"] == "devices"]
         assert "retrying" in statuses
+
+    async def test_a_stream_the_server_moved_is_reopened_on_its_own_source(
+        self, rig: Rig
+    ) -> None:
+        # 2026-12-02: the fifine was unplugged and plugged back mid-call.
+        # PulseAudio moved parec's stream to the CSCTEK input and left it
+        # there; parec never ended, so nothing was reopened.
+        await rig.manager.select("mic", FIFINE)
+        await until(lambda: rig.sink.frames["mic"] == 5)
+        first = rig.sources[FIFINE][0]
+        rig.pactl["captures"] = {first.pid: CSCTEK_MIC}
+        await until(lambda: len(rig.sources[FIFINE]) == 2)
+        assert first.closed.is_set()
+        assert rig.sink.events == [("open", "mic")]  # the lane itself stays up
+
+    async def test_a_stream_on_its_own_source_is_left_alone(self, rig: Rig) -> None:
+        await rig.manager.select("mic", FIFINE)
+        await until(lambda: rig.sink.frames["mic"] == 5)
+        rig.pactl["captures"] = {rig.sources[FIFINE][0].pid: FIFINE}
+        await asyncio.sleep(0.3)
+        assert rig.opened.count(FIFINE) == 1
+
+    async def test_a_device_that_returns_is_reopened_without_waiting_out_the_backoff(
+        self, rig: Rig
+    ) -> None:
+        rig.manager.reopen_delay_s = 30.0
+        rig.pactl["inputs"] = (CSCTEK_MIC,)  # unplugged: parec cannot open it
+        rig.behaviour[FIFINE] = "raise"
+        await rig.manager.select("mic", FIFINE, must_exist=False)
+        await until(lambda: rig.manager.lane_status("mic") == "retrying")
+        rig.behaviour[FIFINE] = "block"
+        rig.pactl["inputs"] = (CSCTEK_MIC, FIFINE)  # plugged back
+        await until(lambda: rig.opened.count(FIFINE) == 2)
+        await until(lambda: rig.manager.lane_status("mic") == "ok")
 
     async def test_changing_source_mid_call_closes_the_old_one(self, rig: Rig) -> None:
         await rig.manager.select("mic", CSCTEK_MIC)

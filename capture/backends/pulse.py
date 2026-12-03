@@ -61,6 +61,11 @@ class PulseSource:
         self._process: subprocess.Popen[bytes] | None = None
 
     @property
+    def pid(self) -> int | None:
+        """The ``parec`` process, by which the audio server names its stream."""
+        return self._process.pid if self._process is not None else None
+
+    @property
     def description(self) -> str:
         return f"pulse:{self.label}"
 
