@@ -719,11 +719,14 @@ class TestSessionHistory:
     def test_the_recording_indicator_is_impossible_to_miss_when_it_is_on(
         self, page: Page, recorded_console
     ) -> None:
-        # The one thing a user must not have to go looking for.
+        # The one thing a user must not have to go looking for. It says what
+        # the session is writing, so it shows once a recorded session starts.
         url, _ = recorded_console
         self.open_history(page, url)
+        page.locator("#history-close").click()
+        page.locator("#start").click()
         expect(page.locator("#recording-pill")).to_be_visible()
-        expect(page.locator("#recording-pill")).to_contain_text("recording")
+        expect(page.locator("#recording-pill")).to_have_text("● recording")
 
     def test_sessions_are_listed_with_what_they_contain(
         self, page: Page, recorded_console
@@ -764,6 +767,15 @@ class TestSessionHistory:
         page.locator("#export-close").click()
         expect(page.locator("#export-view")).to_be_hidden()
         expect(page.locator("#history-list")).to_be_visible()
+
+    def test_a_session_without_audio_has_no_player(
+        self, page: Page, recorded_console
+    ) -> None:
+        url, _ = recorded_console
+        self.open_history(page, url)
+        page.locator("#history-list li .view").first.click()
+        expect(page.locator("#export-text")).to_be_visible()
+        expect(page.locator("#export-audio")).to_be_hidden()
 
     def test_deleting_takes_two_clicks(
         self, page: Page, recorded_console
@@ -1434,3 +1446,99 @@ class TestNotesAndAutoHintsPage:
         page.locator("#hints-auto").click()
         expect(page.locator("#hints-auto")).to_have_text("auto hints: on")
         assert core.hints_auto is True
+
+
+class TestRecordFromTheConsole:
+    """Choosing what a session writes to disk, and hearing it afterwards."""
+
+    SESSION = "2026-12-13T10-00-00Z"
+
+    @pytest.fixture
+    def console(self, tmp_path: Path) -> Iterator[tuple[str, Core]]:
+        import shutil
+
+        from core.session.audio import AudioRecorder
+        from core.session.history import HistoryStore, Line, Recording
+
+        profiles = tmp_path / "profiles"
+        profiles.mkdir()
+        shutil.copy(FIXTURES / "en-technical-backend.json", profiles)
+        core = _core(profiles)
+        core.history = HistoryStore(tmp_path / "sessions", from_console=True)
+        recorder = AudioRecorder(core.history.audio_dir(self.SESSION))
+        for i in range(150):  # three seconds of both lanes
+            recorder.write("mic", i * 20_000, bytes(640))
+            recorder.write("far", i * 20_000, bytes(640))
+        span = recorder.close()
+        core.history.save(
+            Recording(
+                session_id=self.SESSION, profile_id="en-technical-backend",
+                language="en", mode="technical",
+                started_at="2026-12-13T10:00:00+00:00",
+                lines=[Line(lane="far", text="Why did you leave?", t=1.0, dur=2.0, seq=1)],
+                audio=span.to_dict(),
+            )
+        )
+        for url in _serve(core):
+            yield url, core
+
+    def open(self, page: Page, url: str) -> None:
+        page.goto(f"{url}/?token={TOKEN}&profile=en-technical-backend")
+        expect(page.locator("#start")).to_be_enabled()
+
+    def test_it_starts_from_the_configuration_and_can_be_chosen(
+        self, page: Page, console
+    ) -> None:
+        url, _ = console
+        self.open(page, url)
+        expect(page.locator("#record")).to_have_value("off")
+        expect(page.locator("#record")).to_be_enabled()
+
+    def test_it_cannot_be_chosen_where_the_core_does_not_allow_it(
+        self, page: Page, live_console
+    ) -> None:
+        url, _ = live_console
+        page.goto(f"{url}/?token={TOKEN}&profile=en-technical-backend")
+        expect(page.locator("#start")).to_be_enabled()
+        expect(page.locator("#record")).to_be_disabled()
+
+    def test_audio_chosen_before_start_is_recorded_and_said(
+        self, page: Page, console
+    ) -> None:
+        url, core = console
+        self.open(page, url)
+        page.locator("#record").select_option("audio")
+        page.locator("#start").click()
+        expect(page.locator("#recording-pill")).to_have_text("● recording audio")
+        expect(page.locator("#record")).to_have_value("audio")
+
+    def test_it_can_be_lowered_mid_call(self, page: Page, console) -> None:
+        url, core = console
+        self.open(page, url)
+        page.locator("#record").select_option("audio")
+        page.locator("#start").click()
+        expect(page.locator("#recording-pill")).to_be_visible()
+        page.locator("#record").select_option("off")
+        expect(page.locator("#recording-pill")).to_be_hidden()
+        expect(page.locator("#session-pill")).to_have_text("live")
+
+    def test_a_session_with_audio_says_so_and_plays(self, page: Page, console) -> None:
+        url, _ = console
+        self.open(page, url)
+        page.locator("#history").click()
+        row = page.locator("#history-list li").first
+        expect(row).to_contain_text("audio 0.2 MB")
+        row.locator(".view").click()
+        audio = page.locator("#export-audio")
+        expect(audio).to_be_visible()
+        assert f"/sessions/{self.SESSION}/audio.wav?token={TOKEN}" in audio.get_attribute("src")
+        # The browser itself fetches it by range and reads how long it is.
+        duration = page.evaluate(
+            """() => new Promise((resolve, reject) => {
+                const audio = document.getElementById('export-audio');
+                audio.addEventListener('loadedmetadata', () => resolve(audio.duration));
+                audio.addEventListener('error', () => reject(audio.error?.message || 'error'));
+                audio.load();
+            })"""
+        )
+        assert abs(duration - 3.0) < 0.05
