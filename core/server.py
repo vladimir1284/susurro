@@ -16,10 +16,12 @@ import contextlib
 import dataclasses
 import hmac
 import logging
+import shutil
 import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -41,6 +43,7 @@ from core.llm.base import (
     SummaryRequest,
 )
 from core.session import vocabulary
+from core.session.audio import AudioRecorder
 from core.session.history import (
     ContextNote,
     Hint,
@@ -244,6 +247,9 @@ class Core:
     #: machine has no PulseAudio-compatible server, or capture is configured
     #: off: lanes then come only from ``susurro-capture``.
     devices: DeviceManager | None = None
+    #: Free disk space, in bytes, below which audio recording stops by itself
+    #: (``[session] audio_min_free_mb``). The transcript keeps being recorded.
+    audio_min_free_bytes: int = 1024 * 1_000_000
 
     state: SessionState = field(default_factory=SessionState)
     decoder: LaneDecoder = field(default_factory=LaneDecoder, init=False)
@@ -254,6 +260,15 @@ class Core:
     #: cancel a speculative hint without touching one the user asked for.
     _hint_trigger: str | None = field(default=None, init=False)
     _recording: Recording | None = field(default=None, init=False)
+    #: What the live session writes to disk (``p.RECORD_LEVELS``), what the
+    #: console chose for the next one (``None``: the configuration decides),
+    #: and the audio writer while audio is on. Audio runs at most once per
+    #: session, so a session's audio is one stretch of the clock.
+    _record_level: str = field(default="off", init=False)
+    _record_choice: str | None = field(default=None, init=False)
+    _audio: AudioRecorder | None = field(default=None, init=False)
+    _audio_used: bool = field(default=False, init=False)
+    _background: set[asyncio.Future[None]] = field(default_factory=set, init=False)
     #: When each in-flight hint was asked for, and how long until its first
     #: token arrived. This is the number the product lives on -- M2's gate is
     #: stated in it -- and until now nothing measured it.
@@ -369,7 +384,7 @@ class Core:
         return p.profiles(entries)
 
     def require_history(self) -> HistoryStore:
-        if self.history is None or not self.history.enabled:
+        if self.history is None or not self.history.writable:
             raise HistoryError(
                 "recording is disabled; enable [session] record in the core's "
                 "configuration"
@@ -385,9 +400,16 @@ class Core:
         return self.devices
 
     def sessions_event(self) -> str:
-        enabled = self.history is not None and self.history.enabled
-        entries = self.history.list_sessions() if enabled else []
-        return p.sessions(entries, recording=enabled)
+        history = self.history
+        if history is None or not history.writable:
+            return p.sessions([], recording=False)
+        return p.sessions(
+            history.list_sessions(),
+            recording=history.enabled,
+            record_default=history.default_level,
+            record_from_console=history.from_console,
+            disk=history.disk(),
+        )
 
     def helper(self) -> Assistant | None:
         """Whatever answers questions: the configured assistant, else the hint
@@ -414,6 +436,7 @@ class Core:
             lanes=dict(self.state.lanes),
             bleed_ratio=self.bleed.ratio if self.bleed is not None else 0.0,
             hints_auto=self.hints_auto,
+            recording=self._record_level,
         )
 
     # -- long calls ------------------------------------------------------------ #
@@ -457,7 +480,7 @@ class Core:
         last final or hint, and stopping later still leaves one file.
         """
         recording = self._recording
-        if recording is None or self.history is None or not self.history.enabled:
+        if recording is None or self.history is None or not self.history.writable:
             return
         if not (recording.lines or recording.hints or recording.user_notes):
             return
@@ -687,6 +710,11 @@ class Core:
         answers, so that step has to wait for the decode ahead of it). The
         other party starting to talk again is acted on at once.
         """
+        if self._audio is not None:
+            # As it arrived, before the loudspeaker gate edits the mic lane:
+            # what is listened to afterwards is what was heard, not what the
+            # filter let through.
+            self._audio.write(lane, timestamp_us, pcm)
         if self.bleed is not None:
             if lane == "far":
                 self.bleed.far(pcm)
@@ -857,14 +885,19 @@ class Core:
     async def dispatch(self, command: Any, connection: ServerConnection) -> None:
         try:
             match command:
-                case p.SessionConfig(profile_id=profile_id, language=lang, mode=mode):
+                case p.SessionConfig(
+                    profile_id=profile_id, language=lang, mode=mode, record=record
+                ):
                     profile = self.profiles.load(profile_id)
                     if profile.language != lang:
                         raise ProfileError(
                             f"profile {profile_id!r} is {profile.language!r}, "
                             f"session.config asked for {lang!r}"
                         )
+                    if record is not None:
+                        self.require_console_recording()
                     self.state.configure(profile_id, lang, mode)
+                    self._record_choice = record
                 case p.ProfilesRequest():
                     await connection.send(self.profiles_event())
                     return
@@ -878,9 +911,17 @@ class Core:
                     )
                     return
                 case p.SessionDelete(session_id=session_id):
+                    self.refuse_if_recording_into(session_id)
                     self.require_history().delete(session_id)
                     await connection.send(self.sessions_event())
                     return
+                case p.SessionDeleteAudio(session_id=session_id):
+                    self.refuse_if_recording_into(session_id)
+                    self.require_history().delete_audio(session_id)
+                    await self.broadcast(self.sessions_event())
+                    return
+                case p.RecordingSet(level=level):
+                    await self.set_recording(level)
                 case p.ProfileRequest(profile_id=profile_id):
                     profile = self.profiles.load(profile_id)
                     await connection.send(p.profile(profile.to_dict()))
@@ -901,6 +942,9 @@ class Core:
                     await self.cancel_compaction()
                     self.state.stop()
                     await self.finish_recording()
+                    self._record_level = "off"
+                    self._record_choice = None
+                    self._audio_used = False
                     self.transcript.clear()
                     self._finals.clear()
                     self.reset_hint_window()
@@ -954,10 +998,143 @@ class Core:
                     await self.add_note(text)
                     return
         except (
-            TransitionError, ProfileError, HistoryError, AskUnavailable, DeviceError
+            TransitionError,
+            ProfileError,
+            HistoryError,
+            AskUnavailable,
+            DeviceError,
+            RecordingRefused,
         ) as exc:
             await connection.send(p.error(exc.code, str(exc)))
             return
+        await self.broadcast(self.state_event())
+
+    # -- what is written to disk ------------------------------------------------ #
+
+    def require_console_recording(self) -> None:
+        if self.history is None or not self.history.from_console:
+            raise RecordingRefused(
+                "the console may not choose what is recorded here "
+                "([session] record_from_console = false); the configuration decides"
+            )
+
+    def refuse_if_recording_into(self, session_id: str) -> None:
+        if self._recording is not None and self._recording.session_id == session_id:
+            raise TransitionError(
+                f"session {session_id!r} is being recorded right now; stop it first"
+            )
+
+    async def set_recording(self, level: str) -> None:
+        """Change what the live session writes, without stopping it.
+
+        Lowering is always allowed, because the other party asking not to be
+        recorded has to be honoured mid-call. Raising starts from now: a
+        transcript turned on late is given the lines already spoken (the core
+        has them), audio cannot be, so its file starts at this moment. Audio
+        runs at most once per session, so its file is one stretch of the clock.
+        """
+        if self.state.phase is not SessionPhase.LIVE:
+            raise TransitionError(
+                "recording.set changes a live session; before Start, choose with "
+                "session.config"
+            )
+        self.require_console_recording()
+        current = self._record_level
+        if level == current:
+            return
+        order = p.RECORD_LEVELS
+        if order.index(level) < order.index(current):
+            if current == "audio":
+                await self.stop_audio()
+                self._record_level = "transcript"
+                await self.checkpoint()
+            if level == "off":
+                await self.finish_recording()
+                self._record_level = "off"
+            log.info("recording lowered to %s from the console", level)
+            return
+        if level == "audio" and self._audio_used:
+            raise RecordingRefused(
+                "audio was already recorded and turned off in this session; a "
+                "session's audio is one stretch, so it cannot be turned on again"
+            )
+        if current == "off":
+            self._recording = self.late_recording()
+            self._record_level = "transcript"
+            await self.checkpoint()
+        if level == "audio":
+            self.start_audio()
+        log.info("recording raised to %s from the console", level)
+
+    def late_recording(self) -> Recording:
+        """A recording begun mid-call, holding what was said so far."""
+        elapsed = self.clock() - self._session_t0 if self._session_t0 is not None else 0.0
+        started = datetime.now(UTC) - timedelta(seconds=elapsed)
+        recording = Recording(
+            session_id=now().replace(":", "-"),
+            profile_id=self.state.profile_id or "",
+            language=self.state.language or "",
+            mode=self.state.mode or "",
+            started_at=started.isoformat(timespec="seconds"),
+        )
+        recording.lines.extend(
+            Line(segment.lane, segment.text, segment.t, segment.dur, segment.seq)
+            for segment in self._finals
+        )
+        recording.user_notes.extend(self._user_notes)
+        return recording
+
+    def start_audio(self) -> None:
+        """Start writing both lanes' audio, from this moment of the session."""
+        recording = self._recording
+        if recording is None or self.history is None:
+            return
+        t0_us = 0
+        if self._session_t0 is not None:
+            t0_us = max(0, int((self.clock() - self._session_t0) * 1_000_000))
+        loop = asyncio.get_running_loop()
+
+        def on_problem(reason: str) -> None:
+            loop.call_soon_threadsafe(self._schedule_audio_problem, reason)
+
+        self._audio = AudioRecorder(
+            self.history.audio_dir(recording.session_id),
+            t0_us,
+            min_free_bytes=self.audio_min_free_bytes,
+            on_problem=on_problem,
+        )
+        self._audio_used = True
+        self._record_level = "audio"
+        t0 = round(t0_us / 1_000_000, 3)
+        # Provisional until the audio stops: a core that dies mid-call still
+        # leaves a session that says it has audio, and from when.
+        recording.audio = {"lanes": ["mic", "far"], "rate": p.SAMPLE_RATE,
+                           "t0": t0, "t1": t0, "bytes": 0}
+        log.info("recording audio to %s", self.history.audio_dir(recording.session_id))
+
+    async def stop_audio(self) -> None:
+        """Finish the audio files and note in the recording what they hold."""
+        recorder, self._audio = self._audio, None
+        if recorder is None:
+            return
+        span = await asyncio.to_thread(recorder.close)
+        if self._recording is not None:
+            self._recording.audio = span.to_dict()
+
+    def _schedule_audio_problem(self, reason: str) -> None:
+        task = asyncio.ensure_future(self._audio_problem(reason))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def _audio_problem(self, reason: str) -> None:
+        """Audio stopped by itself (a full disk): keep the transcript going."""
+        if self._audio is None or self._audio.problem is None:
+            return
+        await self.stop_audio()
+        if self._record_level == "audio":
+            self._record_level = "transcript"
+        await self.checkpoint()
+        await self.broadcast(p.error("history_failed", reason))
         await self.broadcast(self.state_event())
 
     async def add_note(self, text: str) -> None:
@@ -1011,12 +1188,20 @@ class Core:
         annoying; raising out of session.stop and leaving the core in a state
         the console cannot see would be worse.
         """
+        await self.stop_audio()
         recording, self._recording = self._recording, None
         if recording is None or self.history is None:
             return
         if not (recording.lines or recording.hints or recording.user_notes):
             # Nothing was said. An empty file for every accidental start would
-            # bury the sessions that matter.
+            # bury the sessions that matter, and neither is its audio worth
+            # keeping: it is a recording of nothing, or of someone unaware.
+            if recording.audio is not None:
+                await asyncio.to_thread(
+                    shutil.rmtree,
+                    self.history.audio_dir(recording.session_id),
+                    ignore_errors=True,
+                )
             return
         recording.ended_at = now()
         try:
@@ -1093,7 +1278,12 @@ class Core:
         self._hint_text.clear()
         self._hint_started.clear()
         self._hint_ttft.clear()
-        if self.history is not None and self.history.enabled:
+        level = self._record_choice
+        if level is None:
+            level = self.history.default_level if self.history is not None else "off"
+        self._record_level = "off"
+        self._audio_used = False
+        if level != "off":
             self._recording = Recording(
                 session_id=now().replace(":", "-"),
                 profile_id=profile.id,
@@ -1101,6 +1291,7 @@ class Core:
                 mode=profile.mode,
                 started_at=now(),
             )
+            self._record_level = "transcript"
         self.transcript.clear()
         self._finals.clear()
         self.reset_hint_window()
@@ -1118,6 +1309,8 @@ class Core:
         self._preroll.clear()
         self._session_t0 = self.clock()
         self._lane_clock_us.clear()
+        if level == "audio":
+            self.start_audio()
         # Once per session, not once per hint. This is the whole latency
         # argument in one line.
         #
@@ -1566,6 +1759,13 @@ class Core:
 
 class AskUnavailable(Exception):
     code = "ask_unavailable"
+
+
+class RecordingRefused(Exception):
+    """The console asked to record in a way the configuration or the session
+    does not allow."""
+
+    code = "bad_request"
 
 
 def serve_console(root: Path, request: Request) -> Response | None:

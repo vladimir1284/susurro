@@ -2294,3 +2294,236 @@ class TestUserNotes:
         await await_phase(console, "live")
         assert core._user_notes == []
         await console.close()
+
+
+class TestRecordingLevels:
+    """What a session writes to disk, chosen from the console (R9 of the
+    console redesign): off, its transcript, or its transcript and audio."""
+
+    class Clock:
+        now = 1000.0
+
+        def __call__(self) -> float:
+            return self.now
+
+    class StampingRecognizer(ScriptedRecognizer):
+        """One final per frame, at the frame's place on the session clock."""
+
+        def feed(self, lane, timestamp_us, pcm):
+            value = int.from_bytes(pcm[:2], "little", signed=True)
+            return [Segment(lane=lane, text=f"{lane} {value}", t=timestamp_us / 1e6,
+                            final=True, dur=0.02)]
+
+    class Console:
+        """Enough of a connection for ``dispatch`` to answer."""
+
+        def __init__(self) -> None:
+            self.sent: list[dict] = []
+
+        async def send(self, message: str) -> None:
+            self.sent.append(json.loads(message))
+
+        def errors(self) -> list[dict]:
+            return [event for event in self.sent if event["type"] == "error"]
+
+    @staticmethod
+    def frame(value: int) -> bytes:
+        return value.to_bytes(2, "little", signed=True) * FRAME_SAMPLES
+
+    def make(self, tmp_path: Path, **history) -> tuple[Core, Clock]:
+        clock = self.Clock()
+        core = Core(
+            profiles=ProfileStore(FIXTURES),
+            recognizer=self.StampingRecognizer(script=[]),
+            generator=CannedHintGenerator(),
+            token=TOKEN,
+            clock=clock,
+            history=HistoryStore(tmp_path, **({"from_console": True} | history)),
+        )
+        return core, clock
+
+    async def start(self, core: Core, record: str | None = None) -> Console:
+        console = self.Console()
+        await core.dispatch(
+            p.SessionConfig(profile_id="en-technical-backend", language="en",
+                            mode="technical", record=record),  # type: ignore[arg-type]
+            console,
+        )
+        await core.dispatch(p.SessionStart(), console)
+        return console
+
+    async def stop(self, core: Core, console: Console) -> dict:
+        await core.dispatch(p.SessionStop(), console)
+        sessions = core.history.list_sessions()
+        return sessions[0] if sessions else {}
+
+    async def feed(self, core: Core, clock: Clock, lane: str, value: int,
+                   seconds: float = 1.0) -> None:
+        clock.now += seconds
+        await core.route_audio(lane, self.frame(value))
+
+    @staticmethod
+    def wav(path: Path) -> list[int]:
+        import struct
+        import wave
+
+        with wave.open(str(path), "rb") as wav:
+            raw = wav.readframes(wav.getnframes())
+        return list(struct.unpack(f"<{len(raw) // 2}h", raw))
+
+    async def test_audio_lines_up_with_the_transcript(self, tmp_path: Path) -> None:
+        # The whole point: a line said at t is heard at t in the file. The
+        # first real meeting reviewed afterwards needed a guessed offset.
+        core, clock = self.make(tmp_path)
+        console = await self.start(core, "audio")
+        await self.feed(core, clock, "far", 11, seconds=3.0)
+        await self.feed(core, clock, "mic", 22, seconds=1.5)
+        await self.feed(core, clock, "far", 33, seconds=2.0)
+        entry = await self.stop(core, console)
+        recording = core.history.load(entry["session_id"])
+        folder = core.history.audio_dir(entry["session_id"])
+        for line in recording.lines:
+            samples = self.wav(folder / f"{line.lane}.wav")
+            at = round(line.t * 16_000)
+            assert samples[at] == int(line.text.split()[1]), line
+        assert recording.audio["t0"] == 0.0
+        assert recording.audio["t1"] >= 6.5
+        assert entry["audio_bytes"] > 0
+
+    async def test_the_configuration_is_the_default(self, tmp_path: Path) -> None:
+        core, clock = self.make(tmp_path, enabled=True, audio=True)
+        await self.start(core)
+        assert json.loads(core.state_event())["recording"] == "audio"
+
+    async def test_the_console_can_turn_it_off_for_one_session(
+        self, tmp_path: Path
+    ) -> None:
+        core, clock = self.make(tmp_path, enabled=True, audio=True)
+        console = await self.start(core, "off")
+        await self.feed(core, clock, "far", 1)
+        assert await self.stop(core, console) == {}
+        assert list(tmp_path.iterdir()) == []
+
+    async def test_the_choice_does_not_outlive_the_session(self, tmp_path: Path) -> None:
+        core, clock = self.make(tmp_path)
+        console = await self.start(core, "transcript")
+        await self.stop(core, console)
+        await core.dispatch(p.SessionStart(), console)
+        assert json.loads(core.state_event())["recording"] == "off"
+
+    async def test_the_configuration_can_forbid_choosing(self, tmp_path: Path) -> None:
+        core, clock = self.make(tmp_path, from_console=False)
+        console = await self.start(core, "audio")
+        assert console.errors()[0]["code"] == "bad_request"
+        assert "record_from_console" in console.errors()[0]["detail"]
+        assert json.loads(core.state_event())["recording"] == "off"
+
+    async def test_lowering_mid_call_keeps_the_session_and_what_was_written(
+        self, tmp_path: Path
+    ) -> None:
+        core, clock = self.make(tmp_path)
+        console = await self.start(core, "audio")
+        await self.feed(core, clock, "far", 5)
+        await core.dispatch(p.RecordingSet(level="transcript"), console)
+        assert json.loads(core.state_event())["recording"] == "transcript"
+        assert core.state.phase.value == "live"
+        await self.feed(core, clock, "far", 6, seconds=2.0)
+        entry = await self.stop(core, console)
+        samples = self.wav(core.history.audio_dir(entry["session_id"]) / "far.wav")
+        assert 5 in samples and 6 not in samples
+        assert entry["lines"] == 2  # the transcript carried on
+
+    async def test_lowering_to_off_closes_the_recording(self, tmp_path: Path) -> None:
+        core, clock = self.make(tmp_path)
+        console = await self.start(core, "transcript")
+        await self.feed(core, clock, "far", 5)
+        await core.dispatch(p.RecordingSet(level="off"), console)
+        await self.feed(core, clock, "far", 6)
+        entry = await self.stop(core, console)
+        assert entry["lines"] == 1
+
+    async def test_turned_on_late_it_keeps_what_was_already_said(
+        self, tmp_path: Path
+    ) -> None:
+        core, clock = self.make(tmp_path)
+        console = await self.start(core, "off")
+        await self.feed(core, clock, "far", 5, seconds=4.0)
+        await core.dispatch(p.RecordingSet(level="audio"), console)
+        await self.feed(core, clock, "far", 6)
+        entry = await self.stop(core, console)
+        recording = core.history.load(entry["session_id"])
+        assert [line.text for line in recording.lines] == ["far 5", "far 6"]
+        assert recording.audio["t0"] == pytest.approx(4.0, abs=0.05)
+        samples = self.wav(core.history.audio_dir(entry["session_id"]) / "far.wav")
+        line = recording.lines[1]
+        at = round((line.t - recording.audio["t0"]) * 16_000)
+        assert samples[at] == 6
+
+    async def test_audio_cannot_come_back_once_turned_off(self, tmp_path: Path) -> None:
+        core, clock = self.make(tmp_path)
+        console = await self.start(core, "audio")
+        await core.dispatch(p.RecordingSet(level="transcript"), console)
+        await core.dispatch(p.RecordingSet(level="audio"), console)
+        assert console.errors()[-1]["code"] == "bad_request"
+        assert json.loads(core.state_event())["recording"] == "transcript"
+
+    async def test_changing_it_needs_a_live_session(self, tmp_path: Path) -> None:
+        core, clock = self.make(tmp_path)
+        console = self.Console()
+        await core.dispatch(p.RecordingSet(level="audio"), console)
+        assert console.errors()[0]["code"] == "bad_transition"
+
+    async def test_a_full_disk_stops_the_audio_not_the_transcript(
+        self, tmp_path: Path
+    ) -> None:
+        core, clock = self.make(tmp_path)
+        core.audio_min_free_bytes = 10**18
+        received: list[str] = []
+
+        async def collect(message: str) -> None:
+            received.append(message)
+
+        core.broadcast = collect  # type: ignore[method-assign]
+        console = await self.start(core, "audio")
+        await until(lambda: json.loads(core.state_event())["recording"] == "transcript")
+        await until(lambda: any('"history_failed"' in m for m in received))
+        await self.feed(core, clock, "far", 5)
+        entry = await self.stop(core, console)
+        assert entry["lines"] == 1
+        assert entry["audio_bytes"] == 0
+
+    async def test_a_session_nobody_spoke_in_leaves_no_audio(self, tmp_path: Path) -> None:
+        core, clock = self.make(tmp_path)
+        console = await self.start(core, "audio")
+        await self.stop(core, console)
+        assert list(tmp_path.iterdir()) == []
+
+    async def test_audio_can_be_deleted_and_the_transcript_kept(
+        self, tmp_path: Path
+    ) -> None:
+        core, clock = self.make(tmp_path)
+        console = await self.start(core, "audio")
+        await self.feed(core, clock, "far", 5)
+        entry = await self.stop(core, console)
+        await core.dispatch(p.SessionDeleteAudio(session_id=entry["session_id"]), console)
+        assert core.history.list_sessions()[0]["audio_bytes"] == 0
+        assert core.history.list_sessions()[0]["lines"] == 1
+
+    async def test_the_session_being_recorded_cannot_be_deleted(
+        self, tmp_path: Path
+    ) -> None:
+        core, clock = self.make(tmp_path)
+        console = await self.start(core, "audio")
+        await self.feed(core, clock, "far", 5)
+        session_id = core._recording.session_id
+        await core.dispatch(p.SessionDeleteAudio(session_id=session_id), console)
+        await core.dispatch(p.SessionDelete(session_id=session_id), console)
+        assert [e["code"] for e in console.errors()] == ["bad_transition"] * 2
+
+    async def test_the_sessions_event_says_what_the_console_may_do(
+        self, tmp_path: Path
+    ) -> None:
+        core, _ = self.make(tmp_path, enabled=True)
+        event = json.loads(core.sessions_event())
+        assert event["record"] == {"default": "transcript", "from_console": True}
+        assert event["disk"]["free_bytes"] > 0
