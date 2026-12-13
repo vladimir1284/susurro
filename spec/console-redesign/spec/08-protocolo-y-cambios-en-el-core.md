@@ -110,7 +110,7 @@ Reglas comunes: `models.save`/`models.reset` responden `bad_request` si `[server
 | Comando | Campos | Fase | Respuesta |
 |---|---|---|---|
 | `session.config` | gana `record?` ∈ `off\|transcript\|audio` | como hoy (no live) | `state` |
-| `recording.set` | `level` ∈ `off\|transcript\|audio` | **live** | `state` a todas. Solo bajar, o `transcript → audio` una vez por sesión; lo demás ⇒ `bad_request` |
+| `recording.set` | `level` ∈ `off\|transcript\|audio` | **live** | `state` a todas. Bajar siempre; subir también (desde `off` con las líneas ya dichas); el audio solo una vez por sesión, si no ⇒ `bad_request` |
 | `session.load` | `session_id` | cualquiera | evento `session` (al que pide) |
 | `session.delete_audio` | `session_id` | cualquiera salvo la sesión que se está grabando | `sessions` a todas |
 | `session.review` | `session_id` | **no live** | `review.start/delta/end` (tarea de fondo, una a la vez) |
@@ -141,10 +141,10 @@ Reglas comunes: `models.save`/`models.reset` responden `bad_request` si `[server
   calculada; `data` = `4 × max(n_mic, n_far)` bytes; el byte `k` de `data` es la muestra `k // 4` del canal
   `(k % 4) // 2`; un carril más corto o ausente se rellena con ceros. Nada se escribe en disco.
 - `Range: bytes=a-b` / `bytes=a-` ⇒ `206` con `Content-Range`, como máximo **1 MiB** por respuesta (los
-  navegadores piden el resto); `Accept-Ranges: bytes`; `HEAD` soportado. **Verificar**: si `process_request`
-  de `websockets` puede ser asíncrono o devolver cuerpo en streaming, y que leer 1 MiB por petición no frena el
-  bucle (si lo frena: `asyncio.to_thread`). Sin `Range`: decidir y documentar (p. ej. `200` solo si el total
-  cabe en el tope).
+  navegadores piden el resto); `Accept-Ranges: bytes`. **Verificado en la Fase 3** (websockets 17.4):
+  `process_request` puede ser corrutina, el cuerpo se envía entero (sin streaming) y el parser HTTP solo acepta
+  `GET` (no hay `HEAD`). Las lecturas van en `asyncio.to_thread`. Sin `Range` se responde como a `bytes=0-`
+  (`206`).
 - Seguridad: `session_id` validado (`_check_id`), sin salir de `sessions/` (`is_relative_to`). Solo esta ruta;
   ningún otro archivo de `sessions/` se sirve por HTTP.
 - Safari exige respuestas `206` correctas para buscar en un `<audio>`: probarlo en iOS o declararlo no probado.

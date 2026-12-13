@@ -59,9 +59,10 @@ Tres niveles, elegidos **por sesión** en Inicio antes de *Start*:
 - Se puede **bajar** el nivel en vivo (`audio → transcript → off`) con `recording.set` (08). Razón: si la otra
   parte pide no ser grabada, tiene que poder cumplirse **sin parar la sesión** (parar invalida la caché del
   prompt y corta las pistas).
-- Se puede **subir** de `transcript` a `audio` una sola vez por sesión (el archivo empieza en ese momento,
-  `audio.t0 > 0`). No se puede volver a encender el audio una vez apagado en la misma sesión: un solo tramo
-  contiguo por sesión mantiene simple el mapeo `t ↔ posición`.
+- Se puede **subir**. Desde `off`, la grabación nueva arranca con las líneas ya dichas (el core las tiene);
+  el audio empieza en ese momento (`audio.t0 > 0`). El audio corre **una sola vez** por sesión: no se puede
+  volver a encender una vez apagado, así un solo tramo contiguo mantiene simple el mapeo `t ↔ posición`.
+  (Implementado así en la Fase 3; la primera versión solo permitía `transcript → audio`.)
 - Bajar el nivel **conserva** lo ya escrito; borrarlo es una acción aparte en la revisión (dos pasos, como
   borrar sesión). "Apagar y borrar lo grabado hasta ahora" queda **fuera de alcance** de esta entrega (se anota).
 - El indicador global distingue: `● rec` (transcripción) y `● rec audio` (tono `danger`, siempre visible, phone
