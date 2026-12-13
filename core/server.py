@@ -16,6 +16,7 @@ import contextlib
 import dataclasses
 import hmac
 import logging
+import re
 import shutil
 import time
 from collections import deque
@@ -43,7 +44,7 @@ from core.llm.base import (
     SummaryRequest,
 )
 from core.session import vocabulary
-from core.session.audio import AudioRecorder
+from core.session.audio import HEADER_BYTES, AudioRecorder, stereo_range, stereo_size
 from core.session.history import (
     ContextNote,
     Hint,
@@ -1802,6 +1803,83 @@ def serve_console(root: Path, request: Request) -> Response | None:
     )
 
 
+#: ``/sessions/<session_id>/audio.wav``: a recorded session's audio.
+AUDIO_ROUTE = re.compile(r"^/sessions/([^/]+)/audio\.wav$")
+
+#: Most bytes one audio response carries. The HTTP side of the websockets
+#: library sends a body whole, so an hour of audio (hundreds of MB) is served
+#: in ranges; browsers ask for the next one by themselves.
+AUDIO_CHUNK_BYTES = 1024 * 1024
+
+_RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+def _empty(status: int, reason: str, extra: dict[str, str] | None = None) -> Response:
+    headers = {"Content-Length": "0", "Cache-Control": "no-store"} | (extra or {})
+    return Response(status, reason, Headers(headers), b"")
+
+
+async def serve_session_audio(core: Core, request: Request) -> Response:
+    """A recorded session's audio, both lanes as one stereo WAV, by range.
+
+    Left channel the mic lane, right the far lane, composed from the two
+    files on each request (``core.session.audio.stereo_range``), so a browser
+    plays and seeks a session through one ``<audio>`` element. The token is
+    required as on the WebSocket endpoints: this is a recording of people.
+
+    Always answers ``206`` with at most ``AUDIO_CHUNK_BYTES``; a request with
+    no ``Range`` is read as ``bytes=0-``. The query, which holds the token,
+    is not logged.
+    """
+    match = AUDIO_ROUTE.match(urlparse(request.path).path)
+    if match is None:
+        return _empty(404, "Not Found")
+    if not core.authorized(request.path):
+        return _empty(401, "Unauthorized")
+    history = core.history
+    if history is None or not history.writable:
+        return _empty(404, "Not Found")
+    try:
+        directory = history.audio_dir(match.group(1))
+    except HistoryError:
+        return _empty(404, "Not Found")
+    if not directory.is_dir():
+        return _empty(404, "Not Found")
+    total = await asyncio.to_thread(stereo_size, directory)
+    if total <= HEADER_BYTES:
+        return _empty(404, "Not Found")
+
+    wanted = _RANGE.match(request.headers.get("Range", "bytes=0-").strip())
+    unsatisfiable = _empty(416, "Range Not Satisfiable", {"Content-Range": f"bytes */{total}"})
+    if wanted is None or wanted.groups() == ("", ""):
+        return unsatisfiable
+    first, last = wanted.groups()
+    if first == "":
+        # A suffix: the last N bytes.
+        start, end = max(0, total - int(last)), total - 1
+    else:
+        start = int(first)
+        end = int(last) if last else total - 1
+    if start >= total or end < start:
+        return unsatisfiable
+    end = min(end, total - 1, start + AUDIO_CHUNK_BYTES - 1)
+    body = await asyncio.to_thread(stereo_range, directory, start, end)
+    return Response(
+        206,
+        "Partial Content",
+        Headers(
+            {
+                "Content-Type": "audio/wav",
+                "Content-Length": str(len(body)),
+                "Content-Range": f"bytes {start}-{end}/{total}",
+                "Accept-Ranges": "bytes",
+                "Cache-Control": "no-store",
+            }
+        ),
+        body,
+    )
+
+
 def make_router(core: Core):
     """Route a connection to the endpoint its path names.
 
@@ -1827,8 +1905,14 @@ def serve_core(
 ):
     """The server as an async context manager, for `run` and for tests."""
 
-    def process_request(connection: ServerConnection, request: Request) -> Response | None:
+    async def process_request(
+        connection: ServerConnection, request: Request
+    ) -> Response | None:
         del connection
+        if request.headers.get("Upgrade", "").lower() == "websocket":
+            return None
+        if urlparse(request.path).path.startswith("/sessions/"):
+            return await serve_session_audio(core, request)
         return serve_console(console_root, request)
 
     return serve(make_router(core), host, port, process_request=process_request)

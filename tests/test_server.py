@@ -2527,3 +2527,92 @@ class TestRecordingLevels:
         event = json.loads(core.sessions_event())
         assert event["record"] == {"default": "transcript", "from_console": True}
         assert event["disk"]["free_bytes"] > 0
+
+
+class TestSessionAudioOverHttp:
+    """A recorded session's audio, as one stereo file a browser can seek."""
+
+    @pytest.fixture
+    def session(self, tmp_path: Path, core: Core) -> str:
+        from core.session.audio import AudioRecorder
+
+        core.history = HistoryStore(tmp_path, from_console=True)
+        recorder = AudioRecorder(core.history.audio_dir("s-1"))
+        for i in range(100):
+            recorder.write("mic", i * 20_000, (i).to_bytes(2, "little") * FRAME_SAMPLES)
+            recorder.write("far", i * 20_000, (1000 + i).to_bytes(2, "little") * FRAME_SAMPLES)
+        recorder.close()
+        return "s-1"
+
+    async def get(self, url: str, path: str, token: str | None = TOKEN, **headers):
+        import httpx
+
+        http = url.replace("ws://", "http://")
+        query = f"?token={token}" if token is not None else ""
+        async with httpx.AsyncClient() as client:
+            return await client.get(f"{http}{path}{query}", headers=headers, timeout=5)
+
+    async def test_a_range_is_served(self, url: str, session: str) -> None:
+        response = await self.get(url, f"/sessions/{session}/audio.wav", Range="bytes=0-99")
+        assert response.status_code == 206
+        assert response.headers["content-type"] == "audio/wav"
+        assert response.headers["accept-ranges"] == "bytes"
+        total = 44 + 100 * FRAME_SAMPLES * 4
+        assert response.headers["content-range"] == f"bytes 0-99/{total}"
+        assert response.content[:4] == b"RIFF"
+        assert len(response.content) == 100
+
+    async def test_left_is_the_mic_and_right_the_far_side(
+        self, url: str, session: str
+    ) -> None:
+        import struct
+
+        # Sample frame 50 of the mic lane holds 50; of the far lane, 1050.
+        start = 44 + 50 * FRAME_SAMPLES * 4
+        response = await self.get(
+            url, f"/sessions/{session}/audio.wav", Range=f"bytes={start}-{start + 3}"
+        )
+        assert struct.unpack("<2h", response.content) == (50, 1050)
+
+    async def test_seeking_does_not_send_the_whole_file(
+        self, url: str, session: str
+    ) -> None:
+        from core.server import AUDIO_CHUNK_BYTES
+
+        response = await self.get(url, f"/sessions/{session}/audio.wav", Range="bytes=44-")
+        assert response.status_code == 206
+        assert len(response.content) <= AUDIO_CHUNK_BYTES
+
+    async def test_no_range_starts_at_the_beginning(self, url: str, session: str) -> None:
+        response = await self.get(url, f"/sessions/{session}/audio.wav")
+        assert response.status_code == 206
+        assert response.headers["content-range"].startswith("bytes 0-")
+
+    async def test_a_suffix_range(self, url: str, session: str) -> None:
+        response = await self.get(url, f"/sessions/{session}/audio.wav", Range="bytes=-10")
+        total = 44 + 100 * FRAME_SAMPLES * 4
+        assert response.headers["content-range"] == f"bytes {total - 10}-{total - 1}/{total}"
+
+    @pytest.mark.parametrize("header", ["bytes=999999999-", "bytes=10-5", "items=0-1", "bytes=-"])
+    async def test_an_unsatisfiable_range(self, url: str, session: str, header: str) -> None:
+        response = await self.get(url, f"/sessions/{session}/audio.wav", Range=header)
+        assert response.status_code == 416
+        assert response.headers["content-range"].startswith("bytes */")
+
+    @pytest.mark.parametrize("token", [None, "wrong"])
+    async def test_the_token_is_required(self, url: str, session: str, token) -> None:
+        response = await self.get(url, f"/sessions/{session}/audio.wav", token=token)
+        assert response.status_code == 401
+        assert response.content == b""
+
+    @pytest.mark.parametrize(
+        "path", ["/sessions/nope/audio.wav", "/sessions/../audio.wav",
+                 "/sessions/s-1/mic.wav", "/sessions/s-1/../../core.toml"],
+    )
+    async def test_nothing_else_is_served(self, url: str, session: str, path: str) -> None:
+        response = await self.get(url, path)
+        assert response.status_code == 404
+
+    async def test_without_recording_there_is_nothing(self, url: str, core: Core) -> None:
+        response = await self.get(url, "/sessions/s-1/audio.wav")
+        assert response.status_code == 404
