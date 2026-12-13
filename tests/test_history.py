@@ -136,7 +136,7 @@ class TestStorage:
     def test_the_file_is_readable_json(self, store: HistoryStore, tmp_path: Path) -> None:
         store.save(recording())
         written = json.loads((tmp_path / "2026-11-13T10-00-00Z.json").read_text())
-        assert written["schema"] == SCHEMA_VERSION == 3
+        assert written["schema"] == SCHEMA_VERSION == 4
         assert written["profile_id"] == "en-technical-backend"
 
     def test_a_version_1_file_still_loads(
@@ -302,3 +302,83 @@ class TestUserNotes:
         rendered = render_markdown(subject)
         assert "Nothing was said" not in rendered
         assert "[1:01:40]" in rendered
+
+
+class TestRecordingFromTheConsole:
+    def test_the_console_may_record_when_the_configuration_does_not(
+        self, tmp_path: Path
+    ) -> None:
+        store = HistoryStore(tmp_path, from_console=True)
+        assert store.default_level == "off"
+        assert store.writable
+        store.save(recording())
+        assert len(store.list_sessions()) == 1
+
+    @pytest.mark.parametrize(
+        ("enabled", "audio", "level"),
+        [(False, False, "off"), (False, True, "off"), (True, False, "transcript"),
+         (True, True, "audio")],
+    )
+    def test_the_default_level(self, tmp_path: Path, enabled, audio, level) -> None:
+        assert HistoryStore(tmp_path, enabled, audio=audio).default_level == level
+
+
+class TestAudio:
+    @pytest.fixture
+    def store(self, tmp_path: Path) -> HistoryStore:
+        return HistoryStore(tmp_path, enabled=True)
+
+    def with_audio(self, store: HistoryStore) -> Recording:
+        subject = recording(audio={"lanes": ["mic", "far"], "rate": 16000, "t0": 0.0,
+                                   "t1": 61.5, "bytes": 88})
+        store.save(subject)
+        folder = store.audio_dir(subject.session_id)
+        folder.mkdir()
+        (folder / "mic.wav").write_bytes(b"\0" * 44)
+        (folder / "far.wav").write_bytes(b"\0" * 44)
+        return subject
+
+    def test_it_round_trips(self, store: HistoryStore) -> None:
+        subject = self.with_audio(store)
+        assert store.load(subject.session_id).audio == subject.audio
+
+    def test_a_schema_3_file_has_none(self, store: HistoryStore, tmp_path: Path) -> None:
+        raw = recording().to_dict()
+        raw["schema"] = 3
+        del raw["audio"]
+        (tmp_path / "old.json").write_text(json.dumps(raw | {"session_id": "old"}))
+        assert store.load("old").audio is None
+
+    def test_the_listing_says_how_long_and_how_big(self, store: HistoryStore) -> None:
+        self.with_audio(store)
+        entry = store.list_sessions()[0]
+        assert entry["duration_s"] == 61.5
+        assert entry["audio_bytes"] == 88
+
+    def test_deleting_a_session_deletes_its_audio(self, store: HistoryStore) -> None:
+        subject = self.with_audio(store)
+        store.delete(subject.session_id)
+        assert not store.audio_dir(subject.session_id).exists()
+        assert store.list_sessions() == []
+
+    def test_the_audio_can_go_and_the_transcript_stay(self, store: HistoryStore) -> None:
+        subject = self.with_audio(store)
+        store.delete_audio(subject.session_id)
+        assert not store.audio_dir(subject.session_id).exists()
+        assert store.load(subject.session_id).audio is None
+        assert store.list_sessions()[0]["audio_bytes"] == 0
+
+    def test_deleting_audio_that_is_not_there_says_so(self, store: HistoryStore) -> None:
+        store.save(recording())
+        with pytest.raises(HistoryError, match="no audio"):
+            store.delete_audio(recording().session_id)
+
+    def test_the_audio_folder_name_is_checked(self, store: HistoryStore) -> None:
+        with pytest.raises(HistoryError):
+            store.audio_dir("..")
+
+    def test_disk_usage_counts_the_audio(self, store: HistoryStore) -> None:
+        self.with_audio(store)
+        disk = store.disk()
+        assert disk["used_bytes"] >= 88
+        assert disk["free_bytes"] > 0
