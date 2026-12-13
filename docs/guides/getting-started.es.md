@@ -94,7 +94,8 @@ Pon `[stt] language` al idioma que vas a hablar de verdad. Una sesión está en 
 principio a fin — ver [Pipeline de audio](../architecture/audio.md#un-solo-idioma-por-sesion).
 
 Deja `[session] record = false` salvo que quieras transcripciones escritas a disco. Está
-apagado por defecto a propósito.
+apagado por defecto a propósito. Aun así puedes grabar una sesión cada vez desde la consola:
+el selector junto a **Start** elige off, la transcripción, o la transcripción y su audio.
 
 Después comprueba que todo lo que nombra está ahí, y arráncalo:
 

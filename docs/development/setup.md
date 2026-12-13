@@ -82,6 +82,9 @@ exist.
 |---|---|---|
 | `[stt] backend` | `fake`, `whisper`, `whispercpp` | `fake` replays a script and needs no model. `whispercpp` talks to a whisper.cpp `whisper-server` at `[stt] base_url`, so the model can run on another machine and nothing is downloaded. |
 | `[session] record` | `false`, `true` | Off by default. When on, sessions are written to `[session] directory`. |
+| `[session] record_audio` | `false`, `true` | With `record`, also keep both lanes' audio, on the session clock (about 230 MB per hour). |
+| `[session] record_from_console` | `true`, `false` | The console may choose, per session, off / transcript / audio, and lower it mid-call. `false`: the configuration decides alone. |
+| `[session] audio_min_free_mb` | `1024` | Audio stops by itself below this much free disk; the transcript carries on. |
 | `[vad] backend` | `silero`, `energy`, `off` | `off` leaves hints manual. |
 | `[llm] backend` | `fake`, `openai` | `openai` means any OpenAI-compatible server — `llama.cpp`, Ollama, vLLM, LM Studio. |
 | `[assistant]` | absent, or `[llm]`'s keys | Typed questions and their notes. Absent, the `[llm]` model does both. Present, it starts from `[llm]` and overrides what it sets. |
@@ -181,8 +184,12 @@ rather than finding out afterwards that every hint arrived too late to read.
 
 **History** lists recorded sessions, shows a transcript as Markdown, and downloads or
 deletes one. Deleting takes two clicks: it cannot be undone, and a dialog would be heavier
-than the decision deserves. When the core is recording, a red indicator sits in the header
-for the whole session — the one thing a user must not have to go looking for.
+than the decision deserves. A session recorded with its audio lists its size and opens with
+a player. The selector next to **Start** chooses what the next session records (off,
+transcript, audio); during the call it shows what is being written and can lower it without
+stopping. While a session is being recorded, a red indicator sits in the header saying so
+("● recording" or "● recording audio") — the one thing a user must not have to go looking
+for.
 
 ## Contributing
 
