@@ -497,3 +497,64 @@ class TestNoteAdd:
     def test_the_event_carries_its_time(self) -> None:
         event = json.loads(p.note("n-1", "fix RHI", 12.5))
         assert event == {"type": "note", "note_id": "n-1", "text": "fix RHI", "t": 12.5}
+
+
+class TestRecordingLevels:
+    CONFIG = {"type": "session.config", "profile_id": "p", "language": "es",
+              "mode": "business"}
+
+    def test_session_config_leaves_it_to_the_configuration_by_default(self) -> None:
+        command = p.parse_console_command(json.dumps(self.CONFIG))
+        assert command.record is None  # type: ignore[union-attr]
+
+    @pytest.mark.parametrize("level", ["off", "transcript", "audio"])
+    def test_session_config_can_choose(self, level: str) -> None:
+        command = p.parse_console_command(json.dumps(self.CONFIG | {"record": level}))
+        assert command.record == level  # type: ignore[union-attr]
+
+    def test_session_config_rejects_an_unknown_level(self) -> None:
+        with pytest.raises(p.MalformedMessage, match="record"):
+            p.parse_console_command(json.dumps(self.CONFIG | {"record": "video"}))
+
+    def test_recording_set(self) -> None:
+        command = p.parse_console_command('{"type":"recording.set","level":"off"}')
+        assert command == p.RecordingSet(level="off")
+
+    @pytest.mark.parametrize("level", [None, True, "everything"])
+    def test_recording_set_rejects_what_is_not_a_level(self, level: object) -> None:
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command(json.dumps({"type": "recording.set", "level": level}))
+
+    def test_recording_set_rejects_unknown_fields(self) -> None:
+        with pytest.raises(p.MalformedMessage, match="unknown field"):
+            p.parse_console_command('{"type":"recording.set","level":"off","why":"x"}')
+
+    def test_session_delete_audio(self) -> None:
+        command = p.parse_console_command(
+            '{"type":"session.delete_audio","session_id":"2026-12-13T10-00-00+00-00"}'
+        )
+        assert command == p.SessionDeleteAudio(session_id="2026-12-13T10-00-00+00-00")
+
+    @pytest.mark.parametrize("session_id", ["", "..", "a/b", "a\\\\b"])
+    def test_session_delete_audio_rejects_a_path(self, session_id: str) -> None:
+        with pytest.raises(p.MalformedMessage, match="identifier"):
+            p.parse_console_command(
+                json.dumps({"type": "session.delete_audio", "session_id": session_id})
+            )
+
+    def test_state_says_what_is_being_written(self) -> None:
+        event = json.loads(p.state("live", "ready", "ready", {}, recording="audio"))
+        assert event["recording"] == "audio"
+        assert json.loads(p.state("idle", "ready", "ready", {}))["recording"] == "off"
+
+    def test_state_rejects_an_unknown_level(self) -> None:
+        with pytest.raises(p.MalformedMessage, match="record level"):
+            p.state("live", "ready", "ready", {}, recording="yes")
+
+    def test_sessions_say_the_default_and_the_disk(self) -> None:
+        event = json.loads(
+            p.sessions([], False, record_default="transcript", record_from_console=True,
+                       disk={"used_bytes": 5, "free_bytes": 9})
+        )
+        assert event["record"] == {"default": "transcript", "from_console": True}
+        assert event["disk"] == {"used_bytes": 5, "free_bytes": 9}

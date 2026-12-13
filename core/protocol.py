@@ -31,12 +31,16 @@ Language = Literal["en", "es"]
 Mode = Literal["conversational", "technical", "business"]
 HintTrigger = Literal["manual", "speculative"]
 HintEndReason = Literal["complete", "cancelled", "error"]
+RecordLevel = Literal["off", "transcript", "audio"]
 
 LANES: Final[frozenset[str]] = frozenset({"mic", "far"})
 LANGUAGES: Final[frozenset[str]] = frozenset({"en", "es"})
 MODES: Final[frozenset[str]] = frozenset({"conversational", "technical", "business"})
 HINT_TRIGGERS: Final[frozenset[str]] = frozenset({"manual", "speculative"})
 HINT_END_REASONS: Final[frozenset[str]] = frozenset({"complete", "cancelled", "error"})
+#: What a session writes to disk: nothing, its transcript, or its transcript
+#: and its audio. Ordered: each level includes the one before it.
+RECORD_LEVELS: Final[tuple[str, ...]] = ("off", "transcript", "audio")
 
 #: Longest question the console may type. A question is read by a person
 #: sitting in a meeting; past this it is a paste, and a paste of that size would
@@ -406,15 +410,32 @@ def profile(entry: dict[str, Any]) -> str:
     return json.dumps({"type": "profile", "profile": entry})
 
 
-def sessions(entries: list[dict[str, Any]], recording: bool) -> str:
+def sessions(
+    entries: list[dict[str, Any]],
+    recording: bool,
+    *,
+    record_default: str = "off",
+    record_from_console: bool = False,
+    disk: dict[str, int] | None = None,
+) -> str:
     """Recorded sessions, newest first.
 
-    ``recording`` says whether the core is currently writing them. The console
-    shows it, because a tool that quietly records conversations is not one
-    anybody should trust.
+    ``recording`` says whether the configuration records sessions unless the
+    console says otherwise. ``record`` says what a session records unless the
+    console chooses, and whether it may choose. What the live session is
+    actually writing is in ``state``; the console shows that, because a tool
+    that quietly records conversations is not one anybody should trust.
     """
+    if record_default not in RECORD_LEVELS:
+        raise MalformedMessage(f"unknown record level {record_default!r}")
     return json.dumps(
-        {"type": "sessions", "recording": recording, "sessions": entries}
+        {
+            "type": "sessions",
+            "recording": recording,
+            "record": {"default": record_default, "from_console": record_from_console},
+            "disk": disk or {"used_bytes": 0, "free_bytes": 0},
+            "sessions": entries,
+        }
     )
 
 
@@ -431,14 +452,20 @@ def state(
     lanes: dict[str, str],
     bleed_ratio: float = 0.0,
     hints_auto: bool = True,
+    recording: str = "off",
 ) -> str:
+    """The session as it stands. ``recording`` is what it is writing to disk
+    right now: ``off``, ``transcript``, or ``audio`` (transcript and audio)."""
     unknown = set(lanes) - LANES
     if unknown:
         raise MalformedMessage(f"unknown lane(s) {sorted(unknown)}")
+    if recording not in RECORD_LEVELS:
+        raise MalformedMessage(f"unknown record level {recording!r}")
     return json.dumps(
         {
             "type": "state", "session": session, "stt": stt, "llm": llm,
             "lanes": lanes, "bleed_ratio": bleed_ratio, "hints_auto": hints_auto,
+            "recording": recording,
         }
     )
 
@@ -592,6 +619,28 @@ class SessionConfig:
     profile_id: str
     language: Language
     mode: Mode
+    #: What this session writes to disk. ``None`` leaves it to the
+    #: configuration (``[session] record`` and ``record_audio``).
+    record: RecordLevel | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingSet:
+    """Change what the live session writes to disk, without stopping it.
+
+    Lowering is always allowed: if the other party asks not to be recorded,
+    that has to be possible mid-call, and stopping the session would cost the
+    prompt cache. Raising from ``transcript`` to ``audio`` is allowed once.
+    """
+
+    level: RecordLevel
+
+
+@dataclass(frozen=True, slots=True)
+class SessionDeleteAudio:
+    """Remove a recorded session's audio and keep its transcript."""
+
+    session_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -670,6 +719,8 @@ ConsoleCommand = (
     | SessionsRequest
     | SessionExport
     | SessionDelete
+    | SessionDeleteAudio
+    | RecordingSet
 )
 
 #: The sections a profile's context may carry. Mirrors
@@ -689,7 +740,9 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "devices.close": frozenset({"type"}),
     "devices.select": frozenset({"type", "lane", "source"}),
     "devices.probe": frozenset({"type", "lane"}),
-    "session.config": frozenset({"type", "profile_id", "language", "mode"}),
+    "session.config": frozenset({"type", "profile_id", "language", "mode", "record"}),
+    "recording.set": frozenset({"type", "level"}),
+    "session.delete_audio": frozenset({"type", "session_id"}),
     "session.start": frozenset({"type"}),
     "session.stop": frozenset({"type"}),
     "profiles.request": frozenset({"type"}),
@@ -782,7 +835,18 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
             profile_id=profile_id,
             language=_require_choice(obj, "language", LANGUAGES),  # type: ignore[arg-type]
             mode=_require_choice(obj, "mode", MODES),  # type: ignore[arg-type]
+            record=(
+                _require_choice(obj, "record", frozenset(RECORD_LEVELS))  # type: ignore[arg-type]
+                if "record" in obj
+                else None
+            ),
         )
+    if kind == "recording.set":
+        return RecordingSet(
+            level=_require_choice(obj, "level", frozenset(RECORD_LEVELS))  # type: ignore[arg-type]
+        )
+    if kind == "session.delete_audio":
+        return SessionDeleteAudio(session_id=_require_identifier(obj, "session_id"))
     if kind == "session.start":
         return SessionStart()
     if kind == "profiles.request":
