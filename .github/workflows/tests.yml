@@ -36,8 +36,10 @@ jobs:
       # Not an extra, and cannot be: the package declares a hard torch
       # dependency and only the ONNX file it ships is used. The documented
       # install is this exact command, so CI runs the documented install.
+      # Pinned: the 6.3 model takes a steady 300 Hz tone for speech, and the
+      # model is a behaviour of the product, so a new one is adopted on purpose.
       - name: Install the Silero model
-        run: pip install --no-deps silero-vad
+        run: pip install --no-deps silero-vad==6.2.3
 
       - name: Lint
         run: ruff check .
