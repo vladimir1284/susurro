@@ -32,7 +32,7 @@
 </script>
 
 <header class="flex min-h-14 flex-nowrap items-center gap-2 overflow-x-auto border-b border-line bg-surface px-3 py-2">
-  <Pill testid="session-pill" tone="live">{app.s.session}{#if elapsed} {elapsed}{/if}</Pill>
+  <Pill testid="session-pill" tone="live">{app.s.session}{#if elapsed}{" "}{elapsed}{/if}</Pill>
   <LaneIndicator lane="mic" />
   <LaneIndicator lane="far" />
   {#if recording}

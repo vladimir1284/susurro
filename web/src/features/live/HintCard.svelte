@@ -24,11 +24,11 @@
            {hint?.failed ? 'text-danger' : 'text-hint'} {hint ? '' : 'italic text-muted'}"
   >{hint ? hint.text : "No hint yet."}</div>
   <div data-testid="hint-meta" class="mt-1 min-h-4 text-meta text-muted">{meta}</div>
-  <div class="mt-2 flex items-center justify-between gap-2">
+  <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
     <div role="group" aria-label="Hint style" title="Applies to the Hint button. Automatic hints use the session's style." class="flex gap-1">
       {#each HINT_STYLES as style (style)}
-        <Chip testid="hint-style-{style}" pressed={app.hintMode === style} onclick={() => (app.hintStyle = style)}>
-          {media.wide ? style : short[style]}
+        <Chip testid="hint-style-{style}" label={style} pressed={app.hintMode === style} onclick={() => (app.hintStyle = style)}>
+          <span class="lg:hidden" aria-hidden="true">{short[style]}</span><span class="hidden lg:inline" aria-hidden="true">{style}</span>
         </Chip>
       {/each}
     </div>

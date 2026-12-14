@@ -98,7 +98,9 @@
     </p>
   </section>
 
-  <Button variant="primary" size="lg" testid="start" disabled={!canStart} onclick={start}>Start</Button>
+  <div class="[&>button]:w-full">
+    <Button variant="primary" size="lg" testid="start" disabled={!canStart} onclick={start}>Start</Button>
+  </div>
   {#if !s.connected}<p class="text-small text-danger">{linkText(s, app.token !== "")}</p>{/if}
 </div>
 

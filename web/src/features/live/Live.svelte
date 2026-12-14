@@ -53,7 +53,7 @@
 <div class="flex h-dvh flex-col bg-canvas text-fg">
   <StatusBar {onstop} />
   {#if media.wide}
-    <div class="grid min-h-0 flex-1 grid-cols-[1fr_20rem] lg:grid-cols-[1fr_26rem]">
+    <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_20rem] lg:grid-cols-[minmax(0,1fr)_26rem]">
       <section class="flex min-h-0 flex-col border-r border-line">
         <h2 class="px-3 pt-2 text-small font-semibold text-muted">Transcript</h2>
         <TranscriptView onnote={findInPanel} />
