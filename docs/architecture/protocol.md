@@ -78,7 +78,8 @@ Bidirectional JSON. No binary frames.
 {"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
 {"type":"note","note_id":"n-3","text":"ask for the RHI sample file","t":734.2}
 {"type":"notes","notes":[{"note_id":"n-3","text":"ask for the RHI sample file","t":734.2}]}
-{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational"}]}
+{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","chars":3120}],"budget_chars":29536}
+{"type":"preamble","chars":3120,"text":"## BACKGROUND\n…"}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
@@ -158,6 +159,8 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"session.delete_audio","session_id":"2026-11-13T14-02-11Z"}
 {"type":"profile.request","profile_id":"backend-role-acme"}
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
+{"type":"profile.delete","profile_id":"backend-role-acme"}
+{"type":"profile.preview","context":{"resume":"…","role":"…","notes":"…"}}
 ```
 
 ## Audio devices
@@ -290,7 +293,23 @@ for the editor. `profile.save` writes it, creating the profile if the id is new,
 core answers with a fresh listing — to the saving console first, then to every other one,
 since two screens is a normal setup and a stale picker is a trap.
 
-A save is refused for the profile a **live** session was built from. Its context is
+`profile.delete` removes the profile's file and is answered like a save, with a fresh
+listing to every console. There is no undo; the console asks twice. Deleting a profile that
+does not exist is a `bad_request`.
+
+Each entry of `profiles` carries `chars`, the length of that profile's preamble: the text
+prefilled into the model before the conversation. `budget_chars` is how long a profile can
+be before long calls start to lose room: `[llm] context_tokens` × 4 characters, less the
+question memory (`memory_notes_chars` and `memory_literal_cap_chars`). It is **an estimate**:
+four characters per token is a rule of thumb, and the core takes `context_tokens` from the
+configuration rather than asking the model server. It is absent when `context_tokens` is not
+set (0), and `0` when the question memory alone is larger than the context.
+
+`profile.preview` takes a draft `context` and answers the requesting console with
+`preamble`: the exact text the profile would prefill, built by the same code as a real
+session and without writing anything. An empty draft previews as an empty string.
+
+A save or a delete is refused for the profile a **live** session was built from. Its context is
 already prefilled into the model's cache, so saving over it would leave the console
 showing text the model has never seen, with nothing to indicate it. Other profiles can be
 edited mid-session.

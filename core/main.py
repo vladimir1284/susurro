@@ -286,6 +286,7 @@ def main(argv: list[str] | None = None) -> int:
         history=build_history(config.get("session", {})),
         audio_min_free_bytes=audio_min_free_bytes(config.get("session", {})),
         memory=build_memory(config.get("llm", {})),
+        context_tokens=int(config.get("llm", {}).get("context_tokens", 0)),
         transcript_budget_chars=int(
             config.get("llm", {}).get("transcript_budget_chars", 12000)
         ),

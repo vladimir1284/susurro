@@ -80,7 +80,8 @@ JSON bidireccional. Sin tramas binarias.
 {"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
 {"type":"note","note_id":"n-3","text":"pedir el fichero de muestra RHI","t":734.2}
 {"type":"notes","notes":[{"note_id":"n-3","text":"pedir el fichero de muestra RHI","t":734.2}]}
-{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational"}]}
+{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","chars":3120}],"budget_chars":29536}
+{"type":"preamble","chars":3120,"text":"## BACKGROUND\n…"}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
@@ -162,6 +163,8 @@ Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
 {"type":"session.delete_audio","session_id":"2026-11-13T14-02-11Z"}
 {"type":"profile.request","profile_id":"backend-role-acme"}
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
+{"type":"profile.delete","profile_id":"backend-role-acme"}
+{"type":"profile.preview","context":{"resume":"…","role":"…","notes":"…"}}
 ```
 
 ## Dispositivos de audio
@@ -304,7 +307,24 @@ y el núcleo responde con un listado fresco: primero a la consola que guardó y 
 las demás, porque dos pantallas es una configuración normal y un selector obsoleto es una
 trampa.
 
-Un guardado se rechaza para el perfil con el que se construyó una sesión **en vivo**. Su
+`profile.delete` borra el fichero del perfil y se responde como un guardado, con un listado
+fresco a todas las consolas. No hay deshacer; la consola pregunta dos veces. Borrar un perfil
+que no existe es un `bad_request`.
+
+Cada entrada de `profiles` lleva `chars`, la longitud del preámbulo de ese perfil: el texto
+que se precarga en el modelo antes de la conversación. `budget_chars` es cuánto puede medir
+un perfil antes de que las llamadas largas empiecen a perder sitio: `[llm] context_tokens` × 4
+caracteres, menos la memoria de las preguntas (`memory_notes_chars` y
+`memory_literal_cap_chars`). Es **una estimación**: cuatro caracteres por token es una regla
+práctica, y el núcleo toma `context_tokens` de la configuración en vez de preguntárselo al
+servidor del modelo. No aparece si `context_tokens` no está definido (0), y vale `0` si la
+memoria de las preguntas por sí sola es mayor que el contexto.
+
+`profile.preview` recibe un `context` borrador y responde a la consola que lo pidió con
+`preamble`: el texto exacto que el perfil precargaría, construido por el mismo código que una
+sesión real y sin escribir nada. Un borrador vacío se previsualiza como cadena vacía.
+
+Un guardado o un borrado se rechaza para el perfil con el que se construyó una sesión **en vivo**. Su
 contexto ya está prefilleado en la caché del modelo, así que sobrescribirlo dejaría a la
 consola mostrando texto que el modelo nunca ha visto, sin nada que lo indique. Los demás
 perfiles se pueden editar a mitad de sesión.

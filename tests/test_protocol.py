@@ -574,3 +574,41 @@ class TestRecordingLevels:
         )
         assert event["record"] == {"default": "transcript", "from_console": True}
         assert event["disk"] == {"used_bytes": 5, "free_bytes": 9}
+
+
+class TestProfileManagementCommands:
+    def test_delete_takes_an_id(self) -> None:
+        command = p.parse_console_command('{"type":"profile.delete","profile_id":"acme"}')
+        assert command == p.ProfileDelete(profile_id="acme")
+
+    @pytest.mark.parametrize("bad", ["../x", "a/b", "..", ""])
+    def test_delete_refuses_an_id_that_could_leave_the_directory(self, bad: str) -> None:
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command(
+                json.dumps({"type": "profile.delete", "profile_id": bad})
+            )
+
+    def test_preview_takes_a_context(self) -> None:
+        command = p.parse_console_command(
+            '{"type":"profile.preview","context":{"resume":"a","notes":"b"}}'
+        )
+        assert command == p.ProfilePreview(context={"resume": "a", "notes": "b"})
+
+    def test_preview_refuses_unknown_sections_and_non_strings(self) -> None:
+        for context in ({"agenda": "x"}, {"resume": 3}):
+            with pytest.raises(p.MalformedMessage):
+                p.parse_console_command(
+                    json.dumps({"type": "profile.preview", "context": context})
+                )
+
+    def test_the_listing_may_carry_a_budget_and_sizes(self) -> None:
+        entry = {"id": "a", "label": "A", "language": "en", "mode": "technical", "chars": 40}
+        event = json.loads(p.profiles([entry], budget_chars=29536))
+        assert event["budget_chars"] == 29536
+        assert event["profiles"][0]["chars"] == 40
+        assert "budget_chars" not in json.loads(p.profiles([entry]))
+
+    def test_the_preamble_event(self) -> None:
+        assert json.loads(p.preamble("## NOTES\nx")) == {
+            "type": "preamble", "chars": 10, "text": "## NOTES\nx",
+        }

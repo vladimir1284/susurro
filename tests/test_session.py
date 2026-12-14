@@ -218,6 +218,25 @@ class TestProfileSaving:
         store.save(self.profile())
         assert store.load("written").label == "A written profile"
 
+    def test_a_deleted_profile_is_gone(self, tmp_path: Path) -> None:
+        store = ProfileStore(tmp_path)
+        store.save(self.profile())
+        store.save(self.profile(id="kept"))
+        store.delete("written")
+        assert store.list_ids() == ["kept"]
+
+    def test_deleting_a_missing_profile_is_an_error(self, tmp_path: Path) -> None:
+        with pytest.raises(ProfileError, match="no profile"):
+            ProfileStore(tmp_path).delete("ghost")
+
+    @pytest.mark.parametrize("bad", ["../x", "a/b", "..", ""])
+    def test_deleting_cannot_leave_the_directory(self, tmp_path: Path, bad: str) -> None:
+        outside = tmp_path.parent / "x"
+        outside.write_text("keep")
+        with pytest.raises(ProfileError, match="invalid profile id"):
+            ProfileStore(tmp_path).delete(bad)
+        assert outside.read_text() == "keep"
+
     def test_saving_creates_the_directory(self, tmp_path: Path) -> None:
         store = ProfileStore(tmp_path / "new" / "place")
         store.save(self.profile())
