@@ -45,3 +45,6 @@ core.toml
 
 # Evaluation-set recordings (voices of real people): never committed
 recordings/
+
+# Console frontend
+web/node_modules/
