@@ -115,7 +115,7 @@ to install for a 2 MB model, on a machine already short of memory. Its wheel als
 the ONNX file, so Susurro loads that directly through `onnxruntime`:
 
 ```bash
-pip install --no-deps silero-vad onnxruntime
+pip install --no-deps silero-vad==6.2.3 onnxruntime
 ```
 
 An energy threshold is available as `backend = "energy"` for setups without the model. It
