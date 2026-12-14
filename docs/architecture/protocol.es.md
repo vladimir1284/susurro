@@ -79,6 +79,7 @@ JSON bidireccional. Sin tramas binarias.
 {"type":"ask.end","ask_id":"q-4","reason":"complete","tokens":27,"ttft_ms":1400}
 {"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
 {"type":"note","note_id":"n-3","text":"pedir el fichero de muestra RHI","t":734.2}
+{"type":"notes","notes":[{"note_id":"n-3","text":"pedir el fichero de muestra RHI","t":734.2}]}
 {"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational"}]}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
@@ -149,6 +150,7 @@ Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
 {"type":"bleed.set","ratio":3}
 {"type":"hints.auto","enabled":false}
 {"type":"note.add","text":"pedir el fichero de muestra RHI"}
+{"type":"notes.clear"}
 {"type":"session.config","profile_id":"backend-role-acme","language":"es","mode":"conversational","record":"audio"}
 {"type":"session.start"}
 {"type":"recording.set","level":"transcript"}
@@ -331,6 +333,14 @@ el mismo reloj de las líneas de transcripción, así que la nota queda entre la
 las que se escribió. Todas las consolas la reciben como `note`. Una nota tiene como máximo
 2000 caracteres, y las vacías se rechazan. Una grabación guarda las notas en `user_notes`; la
 exportación muestra cada una donde se escribió y las vuelve a listar todas al final.
+
+Las notas sobreviven a *Stop*. El núcleo las conserva hasta el siguiente `session.start` o
+`notes.clear`, se haya grabado la sesión o no, para poder leerlas y exportarlas después. Con
+la grabación apagada viven **solo en la memoria del núcleo**: reiniciarlo las pierde. Una
+consola que se conecta sin sesión en marcha recibe las notas conservadas, si hay, en un único
+evento `notes` con la lista completa (si no hay ninguna, no recibe nada). `notes.clear` las
+olvida y se responde con un `notes` vacío a todas las consolas; con una sesión en marcha se
+rechaza con `bad_transition`, porque las notas son de esa sesión.
 
 `state` informa de lo que están haciendo realmente los dos modelos. `stt` es `loading`
 mientras se leen los pesos —la primera ejecución los descarga, lo que tarda minutos— y

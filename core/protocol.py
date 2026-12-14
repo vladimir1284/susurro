@@ -369,6 +369,22 @@ def note(note_id: str, text: str, t: float) -> str:
     return json.dumps({"type": "note", "note_id": note_id, "text": text, "t": t})
 
 
+def notes(items: list[tuple[str, str, float]]) -> str:
+    """Every note the core still holds, as ``(note_id, text, t)``.
+
+    Sent to a console that connects while no session is live (the notes of the
+    last one are kept until the next Start) and, emptied, to every console after
+    ``notes.clear``. During a live session notes go out one at a time as
+    ``note``.
+    """
+    return json.dumps(
+        {
+            "type": "notes",
+            "notes": [{"note_id": i, "text": text, "t": t} for i, text, t in items],
+        }
+    )
+
+
 def context(notes: int, literal_lines: int, compacting: bool, omitted: bool) -> str:
     """What a question would be given right now.
 
@@ -574,6 +590,11 @@ class NoteAdd:
 
 
 @dataclass(frozen=True, slots=True)
+class NotesClear:
+    """Forget the notes kept from the last session. Refused while one is live."""
+
+
+@dataclass(frozen=True, slots=True)
 class DevicesOpen:
     """The console shows its device panel: meter every source until closed."""
 
@@ -706,6 +727,7 @@ ConsoleCommand = (
     | BleedSet
     | HintsAuto
     | NoteAdd
+    | NotesClear
     | DevicesOpen
     | DevicesClose
     | DevicesSelect
@@ -736,6 +758,7 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "bleed.set": frozenset({"type", "ratio"}),
     "hints.auto": frozenset({"type", "enabled"}),
     "note.add": frozenset({"type", "text"}),
+    "notes.clear": frozenset({"type"}),
     "devices.open": frozenset({"type"}),
     "devices.close": frozenset({"type"}),
     "devices.select": frozenset({"type", "lane", "source"}),
@@ -808,6 +831,8 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
                 f"note is {len(text)} characters; at most {MAX_NOTE_CHARS} are accepted"
             )
         return NoteAdd(text=text)
+    if kind == "notes.clear":
+        return NotesClear()
     if kind == "devices.open":
         return DevicesOpen()
     if kind == "devices.close":
