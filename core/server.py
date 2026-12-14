@@ -939,6 +939,10 @@ class Core:
                         p.export(session_id, render_markdown(recording))
                     )
                     return
+                case p.SessionLoad(session_id=session_id):
+                    recording = self.require_history().load(session_id)
+                    await connection.send(p.session(recording.to_dict()))
+                    return
                 case p.SessionDelete(session_id=session_id):
                     self.refuse_if_recording_into(session_id)
                     self.require_history().delete(session_id)

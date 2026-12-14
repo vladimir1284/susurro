@@ -84,6 +84,7 @@ JSON bidireccional. Sin tramas binarias.
 {"type":"preamble","chars":3120,"text":"## BACKGROUND\n…"}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
+{"type":"session","session":{"schema":4,"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","language":"en","mode":"conversational","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":[{"lane":"far","text":"Why did you leave?","t":12.4,"dur":2.1,"seq":1}],"hints":[],"questions":[],"notes":[],"user_notes":[{"note_id":"n-3","text":"ask for the RHI sample file","t":734.2}],"audio":{"lanes":["mic","far"],"rate":16000,"t0":0.0,"t1":2731.4,"bytes":174923776}}}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
 {"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true,"recording":"audio"}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
@@ -159,6 +160,7 @@ Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
 {"type":"profiles.request"}
 {"type":"sessions.request"}
 {"type":"session.export","session_id":"2026-11-13T14-02-11Z"}
+{"type":"session.load","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete_audio","session_id":"2026-11-13T14-02-11Z"}
 {"type":"profile.request","profile_id":"backend-role-acme"}
@@ -252,7 +254,10 @@ de apagarlo se rechaza (`bad_request`). Fuera de una sesión en vivo, `recording
 Una sesión grabada es un fichero JSON con el perfil que usó, cuándo corrió, la transcripción
 confirmada, las sugerencias con sus métricas, las preguntas con sus respuestas y las notas en
 que el asistente resumió la llamada, para poder comprobar después una respuesta contra lo
-que el modelo recibió de verdad. `session.export` renderiza Markdown a partir
+que el modelo recibió de verdad. `session.load` responde con el fichero entero como un evento `session`, que es lo que lee la
+pantalla de revisión de la consola: todos sus tiempos (`t`, `at`) están en el reloj de la sesión,
+que es también el del audio, así que una línea en `t = 734.2` está en el segundo 734,2 del audio.
+`session.export` renderiza Markdown a partir
 de él bajo demanda en lugar de guardar una segunda copia, y `session.delete` lo borra:
 borrar tiene que ser tan fácil como grabar. Una sesión vacía no se escribe, así que un
 arranque accidental no entierra las que importan.

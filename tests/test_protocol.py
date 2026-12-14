@@ -612,3 +612,18 @@ class TestProfileManagementCommands:
         assert json.loads(p.preamble("## NOTES\nx")) == {
             "type": "preamble", "chars": 10, "text": "## NOTES\nx",
         }
+
+class TestSessionLoad:
+    def test_it_parses(self) -> None:
+        command = p.parse_console_command('{"type":"session.load","session_id":"2026-01-02T00-00-00Z"}')
+        assert command == p.SessionLoad(session_id="2026-01-02T00-00-00Z")
+
+    def test_it_needs_an_identifier(self) -> None:
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command('{"type":"session.load","session_id":"../x"}')
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command('{"type":"session.load"}')
+
+    def test_the_event_wraps_the_recording(self) -> None:
+        event = json.loads(p.session({"session_id": "a", "lines": []}))
+        assert event == {"type": "session", "session": {"session_id": "a", "lines": []}}

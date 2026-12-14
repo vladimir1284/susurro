@@ -82,6 +82,7 @@ Bidirectional JSON. No binary frames.
 {"type":"preamble","chars":3120,"text":"## BACKGROUND\n…"}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
+{"type":"session","session":{"schema":4,"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","language":"en","mode":"conversational","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":[{"lane":"far","text":"Why did you leave?","t":12.4,"dur":2.1,"seq":1}],"hints":[],"questions":[],"notes":[],"user_notes":[{"note_id":"n-3","text":"ask for the RHI sample file","t":734.2}],"audio":{"lanes":["mic","far"],"rate":16000,"t0":0.0,"t1":2731.4,"bytes":174923776}}}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
 {"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true,"recording":"audio"}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
@@ -155,6 +156,7 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"profiles.request"}
 {"type":"sessions.request"}
 {"type":"session.export","session_id":"2026-11-13T14-02-11Z"}
+{"type":"session.load","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete_audio","session_id":"2026-11-13T14-02-11Z"}
 {"type":"profile.request","profile_id":"backend-role-acme"}
@@ -241,8 +243,10 @@ runs at most once per session, so turning it on again after turning it off is re
 A recorded session is one JSON file holding the profile it used, when it ran, the committed
 transcript, the hints with their metrics, the questions with their answers, and the notes
 the assistant summarized the call into, so an answer can be checked afterwards against what
-the model was actually given. `session.export` renders Markdown from it on
-demand rather than storing a second copy, and `session.delete` removes it: deleting has to
+the model was actually given. `session.load` answers with the whole file as a `session` event, which is what the console's
+review screen reads: every time in it (`t`, `at`) is on the session clock, which is also the
+audio's, so a line at `t = 734.2` is at 734.2 s in the audio. `session.export` renders Markdown
+from it on demand rather than storing a second copy, and `session.delete` removes it: deleting has to
 be as easy as recording. An empty session is not written at all, so an accidental start
 does not bury the ones that matter.
 

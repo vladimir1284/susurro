@@ -947,6 +947,46 @@ class TestSessionRecording:
         assert "Migration rollback" in export["markdown"]
         await console.close()
 
+    async def test_a_session_loads_in_full(
+        self, url: str, core: Core, recorded
+    ) -> None:
+        from core.session.history import Line, Recording, UserNote, now
+
+        recorded.save(
+            Recording(
+                session_id="2026-01-02T00-00-00Z",
+                profile_id="p",
+                language="en",
+                mode="technical",
+                started_at=now(),
+                lines=[Line(lane="far", text="Hello.", t=3.0, dur=1.0, seq=1)],
+                user_notes=[UserNote(note_id="n-1", text="remember", t=4.0)],
+                audio={"lanes": ["mic", "far"], "rate": 16000, "t0": 0.0, "t1": 9.0, "bytes": 288000},
+            )
+        )
+        console = await open_console(url)
+        await console.send(
+            json.dumps({"type": "session.load", "session_id": "2026-01-02T00-00-00Z"})
+        )
+        event = await drain(console, "session")
+        loaded = event["session"]
+        assert loaded["session_id"] == "2026-01-02T00-00-00Z"
+        assert loaded["lines"][0]["t"] == 3.0
+        assert loaded["user_notes"][0]["text"] == "remember"
+        assert loaded["audio"]["t1"] == 9.0
+        await console.close()
+
+    async def test_loading_an_unknown_session_is_an_error(
+        self, url: str, core: Core, recorded
+    ) -> None:
+        console = await open_console(url)
+        await console.send(
+            json.dumps({"type": "session.load", "session_id": "2026-01-03T00-00-00Z"})
+        )
+        error = await drain(console, "error")
+        assert error["code"] == "history_failed"
+        await console.close()
+
     async def test_a_recording_can_be_deleted(
         self, url: str, core: Core, recorded
     ) -> None:
