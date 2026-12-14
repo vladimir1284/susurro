@@ -13,6 +13,7 @@
   const nav: { route: Route; label: string; icon: string }[] = [
     { route: "/", label: "Home", icon: "⌂" },
     { route: "/profiles", label: "Profiles", icon: "☰" },
+    { route: "/history", label: "Sessions", icon: "◷" },
     { route: "/audio", label: "Audio", icon: "♪" },
   ];
 </script>

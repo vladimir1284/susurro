@@ -207,8 +207,9 @@ sustituirá a la estática fase por fase. Se compila a `console-next/`, que est�
 **commiteado**, para que usar Susurro nunca exija Node. Hoy cubre la llamada en vivo (pista,
 transcripción, notas, preguntas), Inicio (perfil, nivel de grabación, empezar, las notas de
 la última sesión), Perfiles (crear, editar, duplicar, borrar, con el tamaño de lo que el
-modelo lee primero) y Audio. El historial de sesiones sigue solo en la consola anterior, que
-sigue siendo la que sirve el núcleo por defecto. Para probar la nueva:
+modelo lee primero), Sesiones (la lista, y una revisión con el audio, una línea de tiempo, la
+transcripción que sigue al audio, notas, búsqueda y exportación) y Audio. La consola
+anterior sigue siendo la que sirve el núcleo por defecto. Para probar la nueva:
 
 ```bash
 .venv/bin/susurro-core --config core.toml --console-dir console-next

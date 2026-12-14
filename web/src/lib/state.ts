@@ -13,6 +13,7 @@ import type {
   AppEvent, DeviceLane, DeviceSource, Lane, Level, Probe, ProfileEntry,
   ProfileFull, RecordLevel, SessionEntry,
 } from "./protocol";
+import type { Recording } from "./review";
 
 export interface Line { lane: Lane; text: string; t: number; seq: number }
 export interface Partial_ { text: string; t: number }
@@ -84,6 +85,10 @@ export interface State {
   recordDefault: RecordLevel;
   recordFromConsole: boolean;
   sessions: SessionEntry[];
+  // Space used by recorded sessions and free on that disk, from `sessions`.
+  disk: { usedBytes: number; freeBytes: number } | null;
+  // The session opened for review, once `session.load` is answered.
+  review: Recording | null;
   // Audio sources the core captures itself, and what each lane uses. Null when
   // the core does not capture devices (lanes then come from susurro-capture).
   devices: Devices | null;
@@ -121,6 +126,8 @@ export function initial(): State {
     recordDefault: "off",
     recordFromConsole: false,
     sessions: [],
+    disk: null,
+    review: null,
     devices: null,
     levels: {},
     export: null,
@@ -203,7 +210,14 @@ export function apply(state: State, event: AppEvent): State {
         recordDefault: event.record?.default ?? state.recordDefault,
         recordFromConsole: event.record?.from_console ?? state.recordFromConsole,
         sessions: event.sessions,
+        disk: event.disk ? { usedBytes: event.disk.used_bytes, freeBytes: event.disk.free_bytes } : state.disk,
+        // A deleted session is no longer open.
+        review: state.review && event.sessions.some((s) => s.session_id === state.review?.session_id)
+          ? state.review : null,
       };
+
+    case "session":
+      return { ...state, review: event.session };
 
     case "export":
       return { ...state, export: { sessionId: event.session_id, markdown: event.markdown } };

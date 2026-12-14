@@ -3,6 +3,8 @@
   import ConfirmDialog from "./components/ui/ConfirmDialog.svelte";
   import Sheet from "./components/ui/Sheet.svelte";
   import AudioPanel from "./features/audio/AudioPanel.svelte";
+  import HistoryList from "./features/history/HistoryList.svelte";
+  import Review from "./features/history/Review.svelte";
   import Home from "./features/home/Home.svelte";
   import ProfileEditor from "./features/profiles/ProfileEditor.svelte";
   import ProfileList from "./features/profiles/ProfileList.svelte";
@@ -68,10 +70,13 @@
   {#if live}
     <Live onstop={() => (confirmStop = true)} />
   {:else}
-    <Shell wide={view.route === "/profiles" && view.args.length > 0}>
+    <Shell wide={(view.route === "/profiles" || view.route === "/history") && view.args.length > 0}>
       {#if view.route === "/profiles"}
         {#if view.args.length === 0}<ProfileList />
         {:else}{#key view.args.join("/")}<ProfileEditor args={view.args} />{/key}{/if}
+      {:else if view.route === "/history"}
+        {#if view.args.length === 0}<HistoryList />
+        {:else}{#key view.args[0]}<Review id={view.args[0]} />{/key}{/if}
       {:else if view.route === "/audio"}
         <h2 class="mb-3 text-body font-semibold">Audio</h2>
         <AudioPanel />

@@ -4,6 +4,8 @@
 // field the core adds is not here until someone adds it. Only fields the
 // console reads are typed; the rest are ignored on purpose.
 
+import type { Recording } from "./review";
+
 export type Lane = "mic" | "far";
 export type Session = "idle" | "configured" | "live" | (string & {});
 export type RecordLevel = "off" | "transcript" | "audio";
@@ -29,7 +31,15 @@ export interface ProfileFull {
 
 export interface SessionEntry {
   session_id: string;
-  [key: string]: unknown;
+  profile_id: string;
+  started_at: string;
+  ended_at: string | null;
+  lines: number;
+  hints: number;
+  questions: number;
+  user_notes: number;
+  duration_s: number;
+  audio_bytes: number;
 }
 
 export interface DeviceSource {
@@ -66,7 +76,9 @@ export type ServerEvent =
   | { type: "profile"; profile: ProfileFull }
   | { type: "preamble"; chars: number; text: string }
   | { type: "sessions"; recording: boolean; sessions: SessionEntry[];
-      record?: { default?: RecordLevel; from_console?: boolean } }
+      record?: { default?: RecordLevel; from_console?: boolean };
+      disk?: { used_bytes: number; free_bytes: number } }
+  | { type: "session"; session: Recording }
   | { type: "export"; session_id: string; markdown: string }
   | { type: "transcript.partial"; lane: Lane; text: string; t: number }
   | { type: "transcript.final"; lane: Lane; text: string; t: number;

@@ -19,6 +19,8 @@ from playwright.sync_api import Page, expect, sync_playwright
 
 from core.llm.fake import CannedHintGenerator
 from core.server import Core, serve_core
+from core.session.audio import wav_header
+from core.session.history import HistoryStore, Line, Recording, UserNote
 from core.session.profiles import ProfileStore
 from core.stt.fake import ScriptedRecognizer, ScriptedUtterance
 
@@ -72,9 +74,10 @@ class Served:
         asyncio.run_coroutine_threadsafe(close(), self.loop).result(timeout=5)
 
 
-def _run_core(profiles: Path) -> Iterator[Served]:
+def _run_core(profiles: Path, history: HistoryStore | None = None) -> Iterator[Served]:
     core = Core(
         profiles=ProfileStore(profiles),
+        history=history,
         recognizer=ScriptedRecognizer(script=list(SCRIPT), partial_every=2),
         generator=CannedHintGenerator(chunk_delay_s=0.01),
         token=TOKEN,
@@ -126,6 +129,57 @@ def empty(tmp_path: Path) -> Iterator[Served]:
     directory = tmp_path / "profiles"
     directory.mkdir()
     yield from _run_core(directory)
+
+
+AUDIO_ID = "2026-11-30T13-10-00Z"
+PLAIN_ID = "2026-11-29T09-00-00Z"
+AUDIO_SECONDS = 12
+
+
+def _write_wav(path: Path, seconds: int, tone: bool) -> None:
+    import math
+    import struct
+
+    samples = 16000 * seconds
+    data = b"".join(
+        struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 16000)) if tone else 0)
+        for i in range(samples)
+    )
+    path.write_bytes(wav_header(len(data)) + data)
+
+
+@pytest.fixture
+def sessions(tmp_path: Path) -> Iterator[Served]:
+    """A core with two recorded sessions on disk: one with audio, one without."""
+    import shutil
+
+    directory = tmp_path / "profiles"
+    directory.mkdir()
+    shutil.copy(FIXTURES / "en-technical-backend.json", directory)
+    store = HistoryStore(tmp_path / "sessions", enabled=False, audio=False, from_console=True)
+    lines = [
+        Line(lane="far", text="Tell me about the migración.", t=1.0, dur=3.0, seq=1),
+        Line(lane="mic", text="We ran both engines.", t=5.0, dur=2.0, seq=1),
+        Line(lane="far", text="And the rollback plan?", t=8.0, dur=2.0, seq=2),
+    ]
+    notes = [UserNote(note_id="n-1", text="ask for the sample file", t=6.0)]
+    audio_dir = store.audio_dir(AUDIO_ID)
+    audio_dir.mkdir(parents=True)
+    _write_wav(audio_dir / "mic.wav", AUDIO_SECONDS, tone=True)
+    _write_wav(audio_dir / "far.wav", AUDIO_SECONDS, tone=False)
+    store.save(Recording(
+        session_id=AUDIO_ID, profile_id=PROFILE, language="en", mode="technical",
+        started_at="2026-11-30T13:10:00+00:00", ended_at="2026-11-30T13:10:12+00:00",
+        lines=lines, user_notes=notes,
+        audio={"lanes": ["mic", "far"], "rate": 16000, "t0": 0.0, "t1": float(AUDIO_SECONDS),
+               "bytes": 2 * (44 + 16000 * 2 * AUDIO_SECONDS)},
+    ))
+    store.save(Recording(
+        session_id=PLAIN_ID, profile_id=PROFILE, language="en", mode="technical",
+        started_at="2026-11-29T09:00:00+00:00", ended_at="2026-11-29T09:00:05+00:00",
+        lines=lines[:1], user_notes=[],
+    ))
+    yield from _run_core(directory, store)
 
 
 def open_home(page: Page, served: Served, **params: str) -> None:
@@ -608,3 +662,167 @@ class TestProfileEditor:
         expect(page.locator(tid("editor-label"))).to_be_enabled()
         page.fill(tid("editor-resume"), "x" * 40_000)
         expect(page.locator(tid("size-danger"))).to_be_visible()
+
+
+class TestHistory:
+    def open_list(self, page: Page, served: Served) -> None:
+        open_home(page, served)
+        page.locator(tid("nav-sessions")).click()
+        expect(page.locator(tid("session-row"))).to_have_count(2)
+
+    def open_review(self, page: Page, served: Served, session_id: str = AUDIO_ID) -> None:
+        open_home(page, served)
+        page.evaluate(f"location.hash = '#/history/{session_id}'")
+        expect(page.locator(tid("review-row")).first).to_be_visible()
+
+    def notes_pane(self, page: Page) -> None:
+        """On a phone the notes are behind a tab; on desktop they are beside the transcript."""
+        tab = page.locator(tid("tab-notes"))
+        if tab.is_visible():
+            tab.click()
+
+    def test_the_list_shows_each_session_with_its_audio(self, page: Page, sessions: Served) -> None:
+        self.open_list(page, sessions)
+        rows = page.locator(tid("session-row"))
+        # Newest first.
+        expect(rows.first).to_have_attribute("data-id", AUDIO_ID)
+        expect(rows.first).to_contain_text("3 lines · 1 notes")
+        expect(rows.first.locator(tid("session-audio"))).to_contain_text("audio")
+        expect(rows.nth(1).locator(tid("session-audio"))).to_have_count(0)
+        expect(page.locator(tid("disk"))).to_contain_text("free on that disk")
+
+    def test_the_list_says_why_it_is_empty(self, page: Page, served: Served) -> None:
+        open_home(page, served)
+        page.locator(tid("nav-sessions")).click()
+        expect(page.locator(tid("history-empty"))).to_contain_text("Recording is off")
+
+    def test_delete_takes_two_presses_and_names_what_it_frees(self, page: Page, sessions: Served) -> None:
+        self.open_list(page, sessions)
+        row = page.locator(f'{tid("session-row")}[data-id="{AUDIO_ID}"]')
+        row.locator(tid("session-delete")).click()
+        expect(row.locator(tid("session-delete-warning"))).to_contain_text("frees")
+        expect(page.locator(tid("session-row"))).to_have_count(2)
+        row.locator(tid("session-delete")).click()
+        expect(page.locator(tid("session-row"))).to_have_count(1)
+        assert not sessions.core.history.audio_dir(AUDIO_ID).exists()
+
+    def test_open_shows_the_transcript_in_time_order_with_notes(self, page: Page, sessions: Served) -> None:
+        self.open_list(page, sessions)
+        page.locator(f'{tid("session-row")}[data-id="{AUDIO_ID}"] {tid("session-open")}').click()
+        rows = page.locator(tid("review-row"))
+        expect(rows).to_have_count(4)
+        expect(rows.nth(2)).to_contain_text("NOTE")
+        expect(rows.nth(2)).to_contain_text("ask for the sample file")
+        expect(page.locator(tid("review-title"))).to_contain_text("audio")
+        expect(page.locator(tid("player"))).to_be_visible()
+
+    def test_a_session_without_audio_has_no_player_but_a_timeline(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions, PLAIN_ID)
+        expect(page.locator(tid("player"))).to_have_count(0)
+        expect(page.locator(tid("no-audio-note"))).to_be_visible()
+        expect(page.locator(tid("timeline"))).to_be_visible()
+
+    def test_the_timeline_is_a_slider_that_moves_with_the_keyboard(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        bar = page.locator(tid("timeline"))
+        expect(bar).to_have_attribute("role", "slider")
+        bar.focus()
+        page.keyboard.press("ArrowRight")
+        expect(bar).to_have_attribute("aria-valuetext", "0:05 of 0:12")
+        page.keyboard.press("ArrowLeft")
+        expect(bar).to_have_attribute("aria-valuetext", "0:00 of 0:12")
+
+    def test_clicking_a_line_seeks_the_audio_a_second_early(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        page.locator(tid("review-row")).nth(3).click()  # t = 8.0
+        expect(page.locator(tid("player-time"))).to_contain_text("0:07")
+        position = page.evaluate("document.querySelector('audio').currentTime")
+        assert abs(position - 7.0) < 0.2
+        # Seeking a second early lands in the previous line, which is the current one.
+        expect(page.locator(tid("review-row")).nth(1)).to_have_attribute("aria-current", "true")
+
+    def test_the_audio_plays_and_the_clock_advances(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        page.locator(tid("play")).click()
+        page.wait_for_function("document.querySelector('audio').currentTime > 0.5", timeout=8000)
+        expect(page.locator(tid("play"))).to_have_attribute("aria-label", "Pause")
+        page.locator(tid("play")).click()
+        expect(page.locator(tid("play"))).to_have_attribute("aria-label", "Play")
+
+    def test_the_server_serves_the_audio_by_range_with_the_token(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        src = page.evaluate("document.querySelector('audio').getAttribute('src')")
+        assert f"token={TOKEN}" in src
+        status = page.evaluate(
+            "src => fetch(src, {headers: {Range: 'bytes=0-43'}}).then(r => r.status)", src
+        )
+        assert status == 206
+
+    def test_speed_is_applied_to_the_element(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        page.locator(tid("speed")).select_option("1.5")
+        assert page.evaluate("document.querySelector('audio').playbackRate") == 1.5
+
+    def test_search_ignores_accents_and_marks_the_timeline(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        page.locator(tid("search")).fill("MIGRACION")
+        expect(page.locator(tid("hit-count"))).to_contain_text("0 / 1")
+        expect(page.locator(tid("mark-hit"))).to_have_count(1)
+        page.locator(tid("search")).press("Enter")
+        expect(page.locator(tid("hit-count"))).to_contain_text("1 / 1")
+
+    def test_filters_add_and_remove_rows(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        page.locator(tid("f-you")).click()
+        expect(page.locator(tid("review-row"))).to_have_count(3)
+        page.locator(tid("f-notes")).click()
+        expect(page.locator(tid("review-row"))).to_have_count(2)
+
+    def test_a_note_jumps_the_transcript_and_audio(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        self.notes_pane(page)
+        page.locator(tid("review-note")).click()  # t = 6.0
+        expect(page.locator(tid("player-time"))).to_contain_text("0:05")
+
+    def test_export_downloads_the_markdown(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        self.notes_pane(page)
+        with page.expect_download() as info:
+            page.locator(tid("export-md")).click()
+        assert info.value.suggested_filename == f"susurro-{AUDIO_ID}.md"
+        text = Path(info.value.path()).read_text()
+        assert text.startswith("# Session ")
+
+    def test_exported_notes_use_the_stamp_format_the_merge_tool_reads(
+        self, page: Page, sessions: Served
+    ) -> None:
+        self.open_review(page, sessions)
+        self.notes_pane(page)
+        with page.expect_download() as info:
+            page.locator(tid("export-notes")).click()
+        assert "- [0:06] ask for the sample file" in Path(info.value.path()).read_text()
+
+    def test_deleting_only_the_audio_keeps_the_transcript(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        self.notes_pane(page)
+        page.locator(tid("delete-audio")).click()
+        expect(page.locator(tid("delete-audio-warning"))).to_contain_text("transcript stays")
+        page.locator(tid("delete-audio")).click()
+        expect(page.locator(tid("player"))).to_have_count(0)
+        expect(page.locator(tid("review-row"))).to_have_count(4)
+        assert not sessions.core.history.audio_dir(AUDIO_ID).exists()
+        assert sessions.core.history.load(AUDIO_ID).lines
+
+    def test_an_unknown_session_says_so(self, page: Page, sessions: Served) -> None:
+        open_home(page, sessions)
+        page.evaluate("location.hash = '#/history/2020-01-01T00-00-00Z'")
+        expect(page.locator(tid("review-loading"))).to_contain_text("could not be opened")
+
+    def test_space_plays_only_outside_inputs(self, page: Page, sessions: Served) -> None:
+        self.open_review(page, sessions)
+        page.locator(tid("search")).click()
+        page.keyboard.press("Space")
+        expect(page.locator(tid("play"))).to_have_attribute("aria-label", "Play")
+        page.locator("main").click(position={"x": 2, "y": 2})
+        page.keyboard.press("Space")
+        expect(page.locator(tid("play"))).to_have_attribute("aria-label", "Pause")

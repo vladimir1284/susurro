@@ -5,9 +5,10 @@
 //   #/            home          #/profiles            list
 //   #/live        live          #/profiles/<id>       editor
 //   #/audio       audio         #/profiles/new[/<id>] editor, new (copy of <id>)
+//   #/history     sessions      #/history/<id>        review of one session
 
-export type Route = "/" | "/live" | "/audio" | "/profiles";
-const ROUTES: readonly Route[] = ["/", "/live", "/audio", "/profiles"];
+export type Route = "/" | "/live" | "/audio" | "/profiles" | "/history";
+const ROUTES: readonly Route[] = ["/", "/live", "/audio", "/profiles", "/history"];
 
 export interface Location {
   route: Route;
@@ -20,8 +21,8 @@ export function parseHash(hash: string): Location {
   const [head, ...rest] = path.split("/").filter(Boolean);
   const route = `/${head ?? ""}` as Route;
   if (!(ROUTES as readonly string[]).includes(route)) return { route: "/", args: [] };
-  // Only the profiles route takes arguments.
-  return { route, args: route === "/profiles" ? rest.map(decodeURIComponent) : [] };
+  // Only these routes take arguments.
+  return { route, args: route === "/profiles" || route === "/history" ? rest.map(decodeURIComponent) : [] };
 }
 
 export function hashOf(route: Route, args: string[] = []): string {

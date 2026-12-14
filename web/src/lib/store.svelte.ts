@@ -185,6 +185,41 @@ class App {
     this.send({ type: "profile.preview", context });
   }
 
+  // -- recorded sessions ------------------------------------------------------ //
+
+  requestSessions(): void {
+    this.send({ type: "sessions.request" });
+  }
+
+  loadSession(id: string): void {
+    this.send({ type: "session.load", session_id: id });
+  }
+
+  deleteSession(id: string): void {
+    this.send({ type: "session.delete", session_id: id });
+  }
+
+  // Keeps the transcript. The review is loaded again: its `audio` is gone.
+  deleteAudio(id: string): void {
+    this.send({ type: "session.delete_audio", session_id: id });
+    this.loadSession(id);
+  }
+
+  exportSession(id: string): void {
+    this.send({ type: "session.export", session_id: id });
+  }
+
+  // The export was handed to the user; forget it.
+  consumeExport(): void {
+    this.s = { ...this.s, export: null };
+  }
+
+  // Where the player reads a session's audio. The token goes in the query as
+  // everywhere else: an <audio> element cannot send a header.
+  audioUrl(id: string): string {
+    return `/sessions/${encodeURIComponent(id)}/audio.wav?token=${encodeURIComponent(this.token)}`;
+  }
+
   selectSource(lane: Lane, source: string | null): void {
     this.send({ type: "devices.select", lane, source });
   }

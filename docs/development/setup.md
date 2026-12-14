@@ -201,9 +201,10 @@ A new console is being built in `web/` (Svelte 5, Tailwind 4, TypeScript), repla
 static one phase by phase. It is built to `console-next/`, which is **committed**, so that
 running Susurro never needs Node. Today it covers the live call (hint, transcript, notes,
 questions), Home (profile, record level, start, the notes of the last session), Profiles
-(create, edit, duplicate, delete, with the size of what the model reads first) and Audio.
-Session history is still only in the previous console, which stays the one the core serves
-by default. To try the new one:
+(create, edit, duplicate, delete, with the size of what the model reads first), Sessions
+(the list, and a review with the audio, a timeline, the transcript following the audio,
+notes, search and export) and Audio. The previous console stays the one the core serves by
+default. To try the new one:
 
 ```bash
 .venv/bin/susurro-core --config core.toml --console-dir console-next
