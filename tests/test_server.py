@@ -2295,6 +2295,73 @@ class TestUserNotes:
         assert core._user_notes == []
         await console.close()
 
+    async def test_notes_survive_stop_without_a_recording(
+        self, url: str, core: Core
+    ) -> None:
+        # Nothing is being recorded here (no history store): the notes live in
+        # the core's memory only, and Stop must not drop them.
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "note.add", "text": "fix RHI"}))
+        await drain(console, "note")
+        await console.send(json.dumps({"type": "session.stop"}))
+        await await_phase(console, "configured")
+        assert [n.text for n in core._user_notes] == ["fix RHI"]
+        await console.close()
+
+    async def test_a_console_that_connects_after_stop_is_sent_the_notes(
+        self, url: str, core: Core
+    ) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "note.add", "text": "fix RHI"}))
+        await drain(console, "note")
+        await console.send(json.dumps({"type": "session.stop"}))
+        await await_phase(console, "configured")
+        late = await websockets.connect(f"{url}/console?token={TOKEN}")
+        event = await drain(late, "notes")
+        assert event["notes"] == [{"note_id": "n-1", "text": "fix RHI", "t": core._user_notes[0].t}]
+        await late.close()
+        await console.close()
+
+    async def test_a_console_with_no_notes_kept_is_sent_no_notes_event(
+        self, url: str
+    ) -> None:
+        console = await websockets.connect(f"{url}/console?token={TOKEN}")
+        await drain(console, "state")
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(console.recv(), timeout=0.3)
+        await console.close()
+
+    async def test_clearing_forgets_them_for_every_console(
+        self, url: str, core: Core
+    ) -> None:
+        first = await open_console(url)
+        await go_live(first, "en-technical-backend", "en", "conversational")
+        await first.send(json.dumps({"type": "note.add", "text": "fix RHI"}))
+        await drain(first, "note")
+        await first.send(json.dumps({"type": "session.stop"}))
+        await await_phase(first, "configured")
+        second = await open_console(url)
+        await first.send(json.dumps({"type": "notes.clear"}))
+        assert (await drain(first, "notes"))["notes"] == []
+        # The second console was greeted with the kept note before the clear.
+        assert len((await drain(second, "notes"))["notes"]) == 1
+        assert (await drain(second, "notes"))["notes"] == []
+        assert core._user_notes == []
+        await first.close()
+        await second.close()
+
+    async def test_notes_cannot_be_cleared_while_live(self, url: str, core: Core) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "conversational")
+        await console.send(json.dumps({"type": "note.add", "text": "fix RHI"}))
+        await drain(console, "note")
+        await console.send(json.dumps({"type": "notes.clear"}))
+        assert (await drain(console, "error"))["code"] == "bad_transition"
+        assert [n.text for n in core._user_notes] == ["fix RHI"]
+        await console.close()
+
 
 class TestRecordingLevels:
     """What a session writes to disk, chosen from the console (R9 of the
