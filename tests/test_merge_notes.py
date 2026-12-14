@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from bench.merge_notes import estimate_offset, notes_from_file, render
-from core.session.history import UserNote
+from bench.merge_notes import estimate_offset, notes_from_file, recorded_offset, render
+from core.session.history import Recording, UserNote
 
 LIVE = [
     {"lane": "far", "text": "Abre el fichero de Camagüey y mira el corte", "t": 10.0},
@@ -50,3 +50,26 @@ def test_a_note_lands_on_the_audio_clock_and_is_shown_on_the_session_clock() -> 
     assert timeline.index("Note [0:15]") < timeline.index("[0:20] **You:**")
     assert "suelta" not in timeline
     assert "- [no time] suelta" in text
+
+
+def test_notes_as_the_console_exports_them(tmp_path: Path) -> None:
+    # The console's export is "- [m:ss] text"; this used to read as unstamped.
+    path = tmp_path / "susurro-notes.md"
+    path.write_text("# Susurro notes (2026-12-13 14:48)\n\n- [0:30] revisar el RHI\n"
+                    "- [1:02:03] color de la paleta\n")
+    notes = notes_from_file(path)
+    assert [(n.text, n.t) for n in notes] == [
+        ("revisar el RHI", 30.0), ("color de la paleta", 3723.0),
+    ]
+
+
+def test_audio_the_core_recorded_needs_no_matching() -> None:
+    recording = Recording(session_id="s", profile_id="p", language="es", mode="business",
+                          started_at="now", audio={"t0": 12.5, "t1": 60.0})
+    assert recorded_offset(recording) == -12.5
+
+
+def test_audio_recorded_elsewhere_still_needs_matching() -> None:
+    recording = Recording(session_id="s", profile_id="p", language="es", mode="business",
+                          started_at="now")
+    assert recorded_offset(recording) is None

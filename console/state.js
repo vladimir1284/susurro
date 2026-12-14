@@ -55,7 +55,15 @@ export const EMPTY = Object.freeze({
   // what tells you whether a call is inside the latency budget; a single
   // number swings too much to read mid-conversation.
   latencies: [],
+  // `recording`: whether the configuration records sessions by default.
+  // `recordLevel`: what the live session is writing right now (off,
+  // transcript, audio), from `state`; this is what the indicator shows.
+  // `recordDefault` and `recordFromConsole`: the level a session gets unless
+  // chosen, and whether the console may choose.
   recording: false,
+  recordLevel: "off",
+  recordDefault: "off",
+  recordFromConsole: false,
   sessions: [],
   // Audio sources the core captures itself, and what each lane uses, as the
   // last `devices` event said. Null when the core does not capture devices
@@ -104,6 +112,7 @@ export function apply(state, event) {
         lanes: { ...event.lanes },
         bleedRatio: event.bleed_ratio ?? state.bleedRatio,
         hintsAuto: event.hints_auto ?? state.hintsAuto,
+        recordLevel: event.recording ?? state.recordLevel,
         stt: event.stt,
         llm: event.llm,
         // Leaving a live session clears what was said. The transcript belongs
@@ -125,7 +134,13 @@ export function apply(state, event) {
       return { ...state, profiles: event.profiles };
 
     case "sessions":
-      return { ...state, recording: event.recording, sessions: event.sessions };
+      return {
+        ...state,
+        recording: event.recording,
+        recordDefault: event.record?.default ?? state.recordDefault,
+        recordFromConsole: event.record?.from_console ?? state.recordFromConsole,
+        sessions: event.sessions,
+      };
 
     case "export":
       return {

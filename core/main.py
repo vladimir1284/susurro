@@ -183,12 +183,21 @@ def build_history(config: dict[str, Any]) -> HistoryStore:
 
     The project's argument is that a conversation stays on machines you own.
     Writing every meeting to disk by default would undercut it, so this
-    defaults to disabled and the console shows when it is not.
+    defaults to disabled and the console shows when it is not. The console
+    may choose per session (off, transcript, or transcript and audio) unless
+    ``record_from_console`` is false; nothing it chooses outlives the session.
     """
     return HistoryStore(
         directory=Path(config.get("directory", "sessions")),
         enabled=bool(config.get("record", False)),
+        audio=bool(config.get("record_audio", False)),
+        from_console=bool(config.get("record_from_console", True)),
     )
+
+
+def audio_min_free_bytes(config: dict[str, Any]) -> int:
+    """``[session] audio_min_free_mb`` in bytes: audio stops below it."""
+    return max(0, int(config.get("audio_min_free_mb", 1024))) * 1_000_000
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -267,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
         detectors=build_detectors(config.get("vad", {})),
         bleed=build_bleed(config.get("vad", {})),
         history=build_history(config.get("session", {})),
+        audio_min_free_bytes=audio_min_free_bytes(config.get("session", {})),
         memory=build_memory(config.get("llm", {})),
         transcript_budget_chars=int(
             config.get("llm", {}).get("transcript_budget_chars", 12000)

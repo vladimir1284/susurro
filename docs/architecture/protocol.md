@@ -79,9 +79,9 @@ Bidirectional JSON. No binary frames.
 {"type":"note","note_id":"n-3","text":"ask for the RHI sample file","t":734.2}
 {"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational"}]}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…"}}}
-{"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
+{"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
-{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true}
+{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true,"recording":"audio"}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
 ```
 
@@ -145,13 +145,15 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"bleed.set","ratio":3}
 {"type":"hints.auto","enabled":false}
 {"type":"note.add","text":"ask for the RHI sample file"}
-{"type":"session.config","profile_id":"backend-role-acme","language":"en","mode":"conversational"}
+{"type":"session.config","profile_id":"backend-role-acme","language":"en","mode":"conversational","record":"audio"}
 {"type":"session.start"}
+{"type":"recording.set","level":"transcript"}
 {"type":"session.stop"}
 {"type":"profiles.request"}
 {"type":"sessions.request"}
 {"type":"session.export","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete","session_id":"2026-11-13T14-02-11Z"}
+{"type":"session.delete_audio","session_id":"2026-11-13T14-02-11Z"}
 {"type":"profile.request","profile_id":"backend-role-acme"}
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
 ```
@@ -213,10 +215,23 @@ A `mic` or `far` named in `[capture]` wins over it.
 ## Recorded sessions
 
 **Off by default.** This project's argument is that a conversation stays on machines you
-own; writing every meeting to disk unasked would undercut it. Recording is switched on in
-the core's configuration, and `sessions` carries a `recording` flag so the console can say
-when it is happening — a tool that quietly records conversations is not one anybody should
-trust.
+own; writing every meeting to disk unasked would undercut it. A session records one of
+three levels: `off`, `transcript`, or `audio` (the transcript and both lanes' audio). The
+configuration sets the default (`[session] record`, `record_audio`); `session.config` may
+choose another for the next session with `record`, unless `[session] record_from_console =
+false`, in which case it is refused (`bad_request`). The choice lasts one session. `state`
+says what the live session is writing right now, in `recording`, so the console can say when
+it is happening — a tool that quietly records conversations is not one anybody should
+trust. `sessions` says the default level, whether the console may choose (`record`), and
+the disk space the recordings use and have left (`disk`); its `recording` flag says whether
+the configuration records by default.
+
+`recording.set` changes the level of the live session without stopping it. Lowering is
+always allowed: if the other party asks not to be recorded, that has to be possible
+mid-call, and stopping the session would cost the prompt cache. Raising from `off` starts a
+recording that already holds the lines spoken so far; audio starts at that moment. Audio
+runs at most once per session, so turning it on again after turning it off is refused
+(`bad_request`). Outside a live session `recording.set` is a `bad_transition`.
 
 A recorded session is one JSON file holding the profile it used, when it ran, the committed
 transcript, the hints with their metrics, the questions with their answers, and the notes
@@ -233,6 +248,38 @@ Nothing is written at all unless recording is on.
 
 A cancelled hint is recorded too. Afterwards it is useful to see what the thing was about
 to say and whether abandoning it was right.
+
+### Audio
+
+With `audio`, both lanes are written beside the JSON file, in `<session_id>.audio/mic.wav`
+and `far.wav`: 16 kHz, mono, 16-bit, the format `recordings/<call>/` uses, so the tools in
+`bench/` read them as they read a recorded call. Each frame is written at its place on the
+session clock, the clock every line's `t` is on, so a second into the file is a second into
+the session from where the audio started: the recording's `audio.t0` (0 unless audio was
+turned on mid-call; `audio.t1` is where it ended). Gaps longer than 0.1 s, such as a capture
+client reconnecting, are kept as silence; shorter arrival jitter is not padded, so the file
+may trail the clock by up to that much. The mic lane is written as it arrived, before the
+loudspeaker filter. That is about 230 MB per hour of call (arithmetic, not a measurement).
+
+When the disk has less free space than `[session] audio_min_free_mb` (1024 by default), the
+audio stops by itself, an `error` with code `history_failed` says so, and the transcript
+carries on. A session in which nobody spoke keeps no audio either. `session.delete` removes
+a session with its audio; `session.delete_audio` removes only the audio. Neither is allowed
+on the session being recorded (`bad_transition`).
+
+A recorded session's audio is served over plain HTTP on the same port:
+
+```
+GET /sessions/<session_id>/audio.wav?token=…
+```
+
+The answer is one stereo WAV composed on request from the two files, left channel the mic
+lane, right channel the far lane (a lane that is shorter or missing is silence), so a
+browser plays and seeks a session through one `<audio>` element. The token is required as
+on the WebSocket endpoints (`401` without it). Every answer is a `206 Partial Content` of
+at most 1 MiB, following the request's `Range` (`bytes=0-` when it has none); browsers ask
+for the rest by themselves. A range that cannot be satisfied is a `416`. Nothing else
+under `[session] directory` is served.
 
 ## Profiles
 

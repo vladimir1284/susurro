@@ -81,9 +81,9 @@ JSON bidireccional. Sin tramas binarias.
 {"type":"note","note_id":"n-3","text":"pedir el fichero de muestra RHI","t":734.2}
 {"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational"}]}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…"}}}
-{"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
+{"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
-{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true}
+{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true,"recording":"audio"}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
 ```
 
@@ -149,13 +149,15 @@ Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
 {"type":"bleed.set","ratio":3}
 {"type":"hints.auto","enabled":false}
 {"type":"note.add","text":"pedir el fichero de muestra RHI"}
-{"type":"session.config","profile_id":"backend-role-acme","language":"es","mode":"conversational"}
+{"type":"session.config","profile_id":"backend-role-acme","language":"es","mode":"conversational","record":"audio"}
 {"type":"session.start"}
+{"type":"recording.set","level":"transcript"}
 {"type":"session.stop"}
 {"type":"profiles.request"}
 {"type":"sessions.request"}
 {"type":"session.export","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete","session_id":"2026-11-13T14-02-11Z"}
+{"type":"session.delete_audio","session_id":"2026-11-13T14-02-11Z"}
 {"type":"profile.request","profile_id":"backend-role-acme"}
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
 ```
@@ -222,10 +224,25 @@ Lo que la consola selecciona se conserva entre reinicios del núcleo, por defect
 ## Sesiones grabadas
 
 **Apagado por defecto.** El argumento de este proyecto es que una conversación se queda en
-máquinas que son tuyas; escribir cada reunión a disco sin pedirlo lo socavaría. La grabación
-se activa en la configuración del núcleo, y `sessions` lleva un indicador `recording` para
-que la consola pueda decir cuándo está ocurriendo: una herramienta que graba conversaciones
-en silencio no es una en la que nadie deba confiar.
+máquinas que son tuyas; escribir cada reunión a disco sin pedirlo lo socavaría. Una sesión
+graba uno de tres niveles: `off`, `transcript` o `audio` (la transcripción y el audio de los
+dos carriles). La configuración pone el valor por defecto (`[session] record`,
+`record_audio`); `session.config` puede elegir otro para la siguiente sesión con `record`,
+salvo que `[session] record_from_console = false`, y entonces se rechaza (`bad_request`). La
+elección dura una sesión. `state` dice en `recording` qué está escribiendo la sesión en vivo
+ahora mismo, para que la consola pueda decir cuándo está ocurriendo: una herramienta que
+graba conversaciones en silencio no es una en la que nadie deba confiar. `sessions` dice el
+nivel por defecto, si la consola puede elegir (`record`) y el espacio en disco que ocupan
+las grabaciones y el que queda (`disk`); su indicador `recording` dice si la configuración
+graba por defecto.
+
+`recording.set` cambia el nivel de la sesión en vivo sin pararla. Bajarlo siempre se
+permite: si la otra parte pide no ser grabada, tiene que poder cumplirse a mitad de la
+llamada, y parar la sesión costaría la caché del prompt. Subir desde `off` empieza una
+grabación que ya contiene las líneas dichas hasta ese momento; el audio empieza en ese
+instante. El audio corre como mucho una vez por sesión, así que volver a encenderlo después
+de apagarlo se rechaza (`bad_request`). Fuera de una sesión en vivo, `recording.set` es un
+`bad_transition`.
 
 Una sesión grabada es un fichero JSON con el perfil que usó, cuándo corrió, la transcripción
 confirmada, las sugerencias con sus métricas, las preguntas con sus respuestas y las notas en
@@ -242,6 +259,40 @@ interrumpida no tiene `ended_at`. No se escribe nada si la grabación no está a
 
 Una sugerencia cancelada también se graba. Después resulta útil ver qué estaba a punto de
 decir y si abandonarla fue lo correcto.
+
+### Audio
+
+Con `audio`, los dos carriles se escriben junto al fichero JSON, en
+`<session_id>.audio/mic.wav` y `far.wav`: 16 kHz, mono, 16 bits, el formato que usa
+`recordings/<call>/`, así que las herramientas de `bench/` los leen igual que una llamada
+grabada. Cada trama se escribe en su lugar del reloj de la sesión, el mismo reloj del `t` de
+cada línea, así que un segundo dentro del fichero es un segundo dentro de la sesión desde
+donde empezó el audio: el `audio.t0` de la grabación (0 salvo que el audio se encendiera a
+mitad de llamada; `audio.t1` es donde terminó). Los huecos de más de 0,1 s, como un cliente
+de captura que se reconecta, se guardan como silencio; el jitter de llegada más corto no se
+rellena, así que el fichero puede ir hasta esa cantidad por detrás del reloj. El carril mic
+se escribe tal como llegó, antes del filtro de altavoces. Son unos 230 MB por hora de
+llamada (aritmética, no una medición).
+
+Cuando el disco tiene menos espacio libre que `[session] audio_min_free_mb` (1024 por
+defecto), el audio se detiene solo, un `error` con código `history_failed` lo dice y la
+transcripción sigue. Una sesión en la que nadie habló tampoco guarda audio.
+`session.delete` borra una sesión con su audio; `session.delete_audio` borra solo el audio.
+Ninguno de los dos se permite sobre la sesión que se está grabando (`bad_transition`).
+
+El audio de una sesión grabada se sirve por HTTP en el mismo puerto:
+
+```
+GET /sessions/<session_id>/audio.wav?token=…
+```
+
+La respuesta es un único WAV estéreo compuesto al pedirlo a partir de los dos ficheros,
+canal izquierdo el carril mic, canal derecho el carril far (un carril más corto o ausente es
+silencio), así que un navegador reproduce y salta por una sesión con un solo elemento
+`<audio>`. El token se exige igual que en los endpoints WebSocket (`401` sin él). Cada
+respuesta es un `206 Partial Content` de como mucho 1 MiB, según el `Range` de la petición
+(`bytes=0-` si no trae ninguno); los navegadores piden el resto por su cuenta. Un rango
+imposible de servir es un `416`. No se sirve nada más de `[session] directory`.
 
 ## Perfiles
 
