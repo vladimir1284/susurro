@@ -168,10 +168,36 @@ function updateAsk(state: State, id: string, change: (ask: Ask) => Ask): State {
 export function apply(state: State, event: AppEvent): State {
   switch (event.type) {
     case "connection":
+      if (event.connected) {
+        // The core sends the whole live session again right after a connection
+        // (finals, the live hint, the question thread, notes), or the notes it
+        // still holds when none is live. So what was held is dropped: across a
+        // disconnect the session may have stopped, started again (seq restarts,
+        // so the lane + seq check would hide the new lines), or the core may
+        // have restarted and forgotten the notes.
+        return {
+          ...state,
+          connected: true,
+          refused: false,
+          lines: [],
+          partials: { mic: null, far: null },
+          hint: null,
+          asks: [],
+          notes: [],
+          context: null,
+          levels: {},
+        };
+      }
+      // While down, nothing that was in progress can be trusted to finish: an
+      // open partial or a hint still being written would stay frozen. What was
+      // said stays on screen until the core answers again.
       return {
         ...state,
-        connected: event.connected,
-        refused: !event.connected && Boolean(event.refused),
+        connected: false,
+        refused: Boolean(event.refused),
+        partials: { mic: null, far: null },
+        hint: state.hint && !state.hint.done ? null : state.hint,
+        levels: {},
       };
 
     case "state": {

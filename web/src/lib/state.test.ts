@@ -439,4 +439,55 @@ describe("connection", () => {
     expect(run([{ type: "connection", connected: false, refused: true }]).refused).toBe(true);
     expect(run([{ type: "connection", connected: true, refused: true }]).refused).toBe(false);
   });
+
+  const UP: Raw = { type: "connection", connected: true };
+  const DOWN: Raw = { type: "connection", connected: false };
+
+  it("a session stopped and started while down does not merge into the old one", () => {
+    // seq restarts with each session: without the reset, B's first lines would
+    // be taken for A's and hidden.
+    const state = run([
+      UP, STATE("live"), final("A one", 1, 1), final("A two", 2, 2),
+      DOWN, UP, STATE("live"), final("B one", 1, 1),
+    ]);
+    expect(state.lines.map((l) => l.text)).toEqual(["B one"]);
+  });
+
+  it("a reconnect into the same session ends with what the core replays", () => {
+    const state = run([
+      UP, STATE("live"), final("one", 1, 1), DOWN,
+      UP, STATE("live"), final("one", 1, 1), final("two", 2, 2),
+    ]);
+    expect(state.lines.map((l) => l.text)).toEqual(["one", "two"]);
+  });
+
+  it("notes the core no longer holds are dropped on reconnect", () => {
+    // A restarted core holds no notes and sends no `notes` event.
+    const state = run([
+      UP, STATE("live"), { type: "note", note_id: "n-1", text: "x", t: 1 }, STATE("idle"),
+      DOWN, UP, STATE("idle"),
+    ]);
+    expect(state.notes).toEqual([]);
+  });
+
+  it("an unfinished hint and open partials do not stay frozen while down", () => {
+    const state = run([
+      UP, STATE("live"),
+      { type: "transcript.partial", lane: "far", text: "so", t: 1 },
+      { type: "hint.start", hint_id: "h", trigger: "manual", mode: "x" },
+      DOWN,
+    ]);
+    expect(state.hint).toBeNull();
+    expect(state.partials.far).toBeNull();
+  });
+
+  it("a finished hint stays on screen while down", () => {
+    const state = run([
+      UP, STATE("live"),
+      { type: "hint.start", hint_id: "h", trigger: "manual", mode: "x" },
+      { type: "hint.end", hint_id: "h", reason: "done", tokens: 3, ttft_ms: 100 },
+      DOWN,
+    ]);
+    expect(state.hint?.done).toBe(true);
+  });
 });

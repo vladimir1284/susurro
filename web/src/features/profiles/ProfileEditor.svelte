@@ -88,6 +88,9 @@
 
   let waitingFor = 0;
   let errorsAtSave = 0;
+  // The codes a refused profile.save comes back with. Other errors reach every
+  // console (the recognizer failing, a lane lost) and say nothing about the save.
+  const SAVE_REFUSALS = new Set(["bad_request", "bad_transition", "malformed_message", "protocol_error"]);
   function save() {
     if (!canSave) return;
     const id = savedId ?? slugify(label, app.s.profiles.map((p) => p.id));
@@ -110,10 +113,13 @@
     const errors = app.errorSeq;
     if (status.kind !== "saving") return;
     untrack(() => {
-      if (errors !== errorsAtSave) {
-        status = { kind: "error", text: app.s.errors.at(-1)?.detail ?? "could not save" };
+      const last = app.s.errors.at(-1);
+      if (errors !== errorsAtSave && last && SAVE_REFUSALS.has(last.code)) {
+        status = { kind: "error", text: last.detail || "could not save" };
         if (isNew) savedId = null;
       } else if (listing !== waitingFor) {
+        // An error broadcast while saving (a recognizer or audio fault) is not
+        // about the save, so the listing still acknowledges it.
         status = { kind: "saved", text: "saved" };
         baseline = { label, language, mode, context: { ...sections } };
         app.profileId = savedId ?? app.profileId; // saving chooses it for the next Start
