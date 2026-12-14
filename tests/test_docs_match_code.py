@@ -79,12 +79,12 @@ class TestDocumentedExamples:
         known = {
             "transcript.partial", "transcript.final", "hint.start", "hint.delta",
             "hint.end", "state", "error", "ready", "hello", "profiles", "profile",
-            "sessions", "export", "ask.start", "ask.delta", "ask.end", "context",
+            "sessions", "session", "export", "ask.start", "ask.delta", "ask.end", "context",
             "ask.request", "ask.cancel", "bleed.set", "hints.auto", "note.add", "note",
             "devices.open", "devices.close", "devices.select", "devices.probe", "devices", "levels",
             "hint.request", "hint.cancel", "session.config", "session.start",
             "session.stop", "profiles.request", "profile.request", "profile.save",
-            "sessions.request", "session.export", "session.delete",
+            "sessions.request", "session.export", "session.load", "session.delete",
             "session.delete_audio", "recording.set",
         }
         unknown = {e["type"] for e in self.examples()} - known

@@ -439,6 +439,17 @@ def sessions(
     )
 
 
+def session(recording: dict[str, Any]) -> str:
+    """One recorded session in full, for the review screen.
+
+    ``recording`` is ``Recording.to_dict()``: lines, hints, questions, the
+    notes the assistant summarized the call into, the notes the user typed,
+    and ``audio`` (where on the session clock the audio starts and ends, or
+    ``None``). Times are on the session clock, which is also the audio's.
+    """
+    return json.dumps({"type": "session", "session": recording})
+
+
 def export(session_id: str, markdown: str) -> str:
     return json.dumps(
         {"type": "export", "session_id": session_id, "markdown": markdown}
@@ -659,6 +670,13 @@ class SessionExport:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionLoad:
+    """Ask for one recorded session in full, to review it."""
+
+    session_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SessionDelete:
     """Remove a recording. Deleting has to be as easy as recording."""
 
@@ -718,6 +736,7 @@ ConsoleCommand = (
     | ProfileSave
     | SessionsRequest
     | SessionExport
+    | SessionLoad
     | SessionDelete
     | SessionDeleteAudio
     | RecordingSet
@@ -748,6 +767,7 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "profiles.request": frozenset({"type"}),
     "sessions.request": frozenset({"type"}),
     "session.export": frozenset({"type", "session_id"}),
+    "session.load": frozenset({"type", "session_id"}),
     "session.delete": frozenset({"type", "session_id"}),
     "profile.request": frozenset({"type", "profile_id"}),
     "profile.save": frozenset(
@@ -855,6 +875,8 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
         return SessionsRequest()
     if kind == "session.export":
         return SessionExport(session_id=_require_identifier(obj, "session_id"))
+    if kind == "session.load":
+        return SessionLoad(session_id=_require_identifier(obj, "session_id"))
     if kind == "session.delete":
         return SessionDelete(session_id=_require_identifier(obj, "session_id"))
     if kind == "profile.request":
