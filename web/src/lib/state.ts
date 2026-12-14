@@ -284,6 +284,14 @@ export function apply(state: State, event: AppEvent): State {
         notes: [...state.notes, { id: event.note_id, text: event.text, t: event.t }],
       };
 
+    case "notes":
+      // The core's list is the truth: replaces whatever was held, so a clear
+      // from another console empties this one too.
+      return {
+        ...state,
+        notes: event.notes.map((n) => ({ id: n.note_id, text: n.text, t: n.t })),
+      };
+
     case "devices":
       return {
         ...state,

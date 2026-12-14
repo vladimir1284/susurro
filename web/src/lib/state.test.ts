@@ -375,6 +375,12 @@ describe("notes and the timeline", () => {
     expect(run([NOTE, NOTE]).notes).toHaveLength(1);
   });
 
+  it("the kept notes replace what was held, and an empty list clears them", () => {
+    const kept = { type: "notes", notes: [{ note_id: "n-1", text: "kept", t: 3 }] };
+    expect(run([NOTE, kept]).notes).toEqual([{ id: "n-1", text: "kept", t: 3 }]);
+    expect(run([NOTE, { type: "notes", notes: [] }]).notes).toEqual([]);
+  });
+
   it("clock", () => {
     expect([clock(75), clock(3700), clock(0)]).toEqual(["1:15", "1:01:40", "0:00"]);
   });

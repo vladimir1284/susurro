@@ -67,6 +67,9 @@ export type ServerEvent =
   | { type: "ask.delta"; ask_id: string; text: string }
   | { type: "ask.end"; ask_id: string; reason: string; ttft_ms?: number | null }
   | { type: "note"; note_id: string; text: string; t: number }
+  // The whole list of notes the core still holds: sent to a console that
+  // connects with no session live, and emptied after `notes.clear`.
+  | { type: "notes"; notes: { note_id: string; text: string; t: number }[] }
   | { type: "devices"; sources: DeviceSource[];
       lanes: Partial<Record<Lane, DeviceLane>>;
       recommended: Partial<Record<Lane, { source: string; reason: string }>>;
