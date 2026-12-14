@@ -541,7 +541,7 @@ class TestProfileListing:
     async def test_the_listing_carries_what_the_picker_renders(self, url: str) -> None:
         async with websockets.connect(f"{url}/console?token={TOKEN}") as ws:
             entry = (await recv_json(ws))["profiles"][0]
-            assert set(entry) == {"id", "label", "language", "mode"}
+            assert set(entry) == {"id", "label", "language", "mode", "chars"}
 
     async def test_it_can_be_asked_for_again(self, url: str) -> None:
         console = await open_console(url)
@@ -722,6 +722,138 @@ class TestProfileEditing:
         await second.close()
 
 
+class TestProfileManagement:
+    """Deleting, previewing and sizing profiles (the console's profile screens)."""
+
+    @pytest.fixture
+    def writable(self, tmp_path: Path, core: Core) -> Path:
+        import shutil
+
+        shutil.copy(FIXTURES / "en-technical-backend.json", tmp_path)
+        shutil.copy(FIXTURES / "es-business-industrial.json", tmp_path)
+        core.profiles = ProfileStore(tmp_path)
+        return tmp_path
+
+    async def test_the_listing_carries_the_size_of_each_preamble(
+        self, url: str, core: Core, writable: Path
+    ) -> None:
+        console = await websockets.connect(f"{url}/console?token={TOKEN}")
+        listing = await drain(console, "profiles")
+        for entry in listing["profiles"]:
+            assert entry["chars"] == len(core.profiles.load(entry["id"]).preamble())
+        await console.close()
+
+    async def test_the_budget_follows_the_declared_context(
+        self, url: str, core: Core, writable: Path
+    ) -> None:
+        core.context_tokens = 16384
+        core.memory.notes_chars = 20000
+        core.memory.literal_cap_chars = 16000
+        console = await websockets.connect(f"{url}/console?token={TOKEN}")
+        listing = await drain(console, "profiles")
+        # 16384 tokens x 4 characters, less the question memory (an estimate).
+        assert listing["budget_chars"] == 16384 * 4 - 20000 - 16000
+        await console.close()
+
+    async def test_no_declared_context_means_no_budget(
+        self, url: str, core: Core, writable: Path
+    ) -> None:
+        assert core.context_tokens == 0
+        console = await websockets.connect(f"{url}/console?token={TOKEN}")
+        assert "budget_chars" not in await drain(console, "profiles")
+        await console.close()
+
+    async def test_a_memory_larger_than_the_context_leaves_no_room(
+        self, core: Core
+    ) -> None:
+        core.context_tokens = 1000
+        assert core.profile_budget_chars() == 0
+
+    async def test_delete_removes_the_file_and_tells_every_console(
+        self, url: str, writable: Path
+    ) -> None:
+        first = await open_console(url)
+        second = await open_console(url)
+        await first.send(
+            json.dumps({"type": "profile.delete", "profile_id": "es-business-industrial"})
+        )
+        for console in (first, second):
+            listing = await drain(console, "profiles")
+            assert {e["id"] for e in listing["profiles"]} == {"en-technical-backend"}
+        assert not (writable / "es-business-industrial.json").exists()
+        await first.close()
+        await second.close()
+
+    async def test_deleting_what_is_not_there_is_an_error(
+        self, url: str, writable: Path
+    ) -> None:
+        console = await open_console(url)
+        await console.send(json.dumps({"type": "profile.delete", "profile_id": "ghost"}))
+        error = await drain(console, "error")
+        assert error["code"] == "bad_request"
+        await console.close()
+
+    async def test_the_profile_of_the_live_session_cannot_be_deleted(
+        self, url: str, writable: Path
+    ) -> None:
+        console = await open_console(url)
+        await go_live(console, "en-technical-backend", "en", "technical")
+        await console.send(
+            json.dumps({"type": "profile.delete", "profile_id": "en-technical-backend"})
+        )
+        error = await drain(console, "error")
+        assert error["code"] == "bad_transition"
+        assert (writable / "en-technical-backend.json").exists()
+        # Another one can go.
+        await console.send(
+            json.dumps({"type": "profile.delete", "profile_id": "es-business-industrial"})
+        )
+        listing = await drain(console, "profiles")
+        assert {e["id"] for e in listing["profiles"]} == {"en-technical-backend"}
+        await console.close()
+
+    async def test_an_id_that_could_escape_the_directory_is_not_deleted(
+        self, url: str, writable: Path
+    ) -> None:
+        outside = writable.parent / "outside.json"
+        outside.write_text("{}")
+        console = await open_console(url)
+        await console.send(json.dumps({"type": "profile.delete", "profile_id": "../outside"}))
+        assert (await drain(console, "error"))["code"] == "malformed_message"
+        assert outside.exists()
+        await console.close()
+
+    async def test_the_preview_is_the_preamble_byte_for_byte(
+        self, url: str, core: Core, writable: Path
+    ) -> None:
+        profile = core.profiles.load("en-technical-backend")
+        console = await open_console(url)
+        await console.send(
+            json.dumps({"type": "profile.preview", "context": profile.context})
+        )
+        event = await drain(console, "preamble")
+        assert event["text"] == profile.preamble()
+        assert event["chars"] == len(profile.preamble())
+        await console.close()
+
+    async def test_a_draft_with_nothing_in_it_previews_as_empty(self, url: str) -> None:
+        console = await open_console(url)
+        await console.send(json.dumps({"type": "profile.preview", "context": {}}))
+        event = await drain(console, "preamble")
+        assert event == {"type": "preamble", "chars": 0, "text": ""}
+        await console.close()
+
+    async def test_a_preview_writes_nothing(self, url: str, writable: Path) -> None:
+        before = sorted(p.name for p in writable.iterdir())
+        console = await open_console(url)
+        await console.send(
+            json.dumps({"type": "profile.preview", "context": {"resume": "x"}})
+        )
+        await drain(console, "preamble")
+        assert sorted(p.name for p in writable.iterdir()) == before
+        await console.close()
+
+
 class TestSessionRecording:
     @pytest.fixture
     def recorded(self, tmp_path: Path, core: Core) -> HistoryStore:
@@ -813,6 +945,46 @@ class TestSessionRecording:
         export = await drain(console, "export")
         assert export["markdown"].startswith("# Session ")
         assert "Migration rollback" in export["markdown"]
+        await console.close()
+
+    async def test_a_session_loads_in_full(
+        self, url: str, core: Core, recorded
+    ) -> None:
+        from core.session.history import Line, Recording, UserNote, now
+
+        recorded.save(
+            Recording(
+                session_id="2026-01-02T00-00-00Z",
+                profile_id="p",
+                language="en",
+                mode="technical",
+                started_at=now(),
+                lines=[Line(lane="far", text="Hello.", t=3.0, dur=1.0, seq=1)],
+                user_notes=[UserNote(note_id="n-1", text="remember", t=4.0)],
+                audio={"lanes": ["mic", "far"], "rate": 16000, "t0": 0.0, "t1": 9.0, "bytes": 288000},
+            )
+        )
+        console = await open_console(url)
+        await console.send(
+            json.dumps({"type": "session.load", "session_id": "2026-01-02T00-00-00Z"})
+        )
+        event = await drain(console, "session")
+        loaded = event["session"]
+        assert loaded["session_id"] == "2026-01-02T00-00-00Z"
+        assert loaded["lines"][0]["t"] == 3.0
+        assert loaded["user_notes"][0]["text"] == "remember"
+        assert loaded["audio"]["t1"] == 9.0
+        await console.close()
+
+    async def test_loading_an_unknown_session_is_an_error(
+        self, url: str, core: Core, recorded
+    ) -> None:
+        console = await open_console(url)
+        await console.send(
+            json.dumps({"type": "session.load", "session_id": "2026-01-03T00-00-00Z"})
+        )
+        error = await drain(console, "error")
+        assert error["code"] == "history_failed"
         await console.close()
 
     async def test_a_recording_can_be_deleted(

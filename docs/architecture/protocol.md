@@ -78,9 +78,11 @@ Bidirectional JSON. No binary frames.
 {"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
 {"type":"note","note_id":"n-3","text":"ask for the RHI sample file","t":734.2}
 {"type":"notes","notes":[{"note_id":"n-3","text":"ask for the RHI sample file","t":734.2}]}
-{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational"}]}
+{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","chars":3120}],"budget_chars":29536}
+{"type":"preamble","chars":3120,"text":"## BACKGROUND\n…"}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
+{"type":"session","session":{"schema":4,"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","language":"en","mode":"conversational","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":[{"lane":"far","text":"Why did you leave?","t":12.4,"dur":2.1,"seq":1}],"hints":[],"questions":[],"notes":[],"user_notes":[{"note_id":"n-3","text":"ask for the RHI sample file","t":734.2}],"audio":{"lanes":["mic","far"],"rate":16000,"t0":0.0,"t1":2731.4,"bytes":174923776}}}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
 {"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true,"recording":"audio"}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
@@ -154,10 +156,13 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"profiles.request"}
 {"type":"sessions.request"}
 {"type":"session.export","session_id":"2026-11-13T14-02-11Z"}
+{"type":"session.load","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete_audio","session_id":"2026-11-13T14-02-11Z"}
 {"type":"profile.request","profile_id":"backend-role-acme"}
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
+{"type":"profile.delete","profile_id":"backend-role-acme"}
+{"type":"profile.preview","context":{"resume":"…","role":"…","notes":"…"}}
 ```
 
 ## Audio devices
@@ -238,8 +243,10 @@ runs at most once per session, so turning it on again after turning it off is re
 A recorded session is one JSON file holding the profile it used, when it ran, the committed
 transcript, the hints with their metrics, the questions with their answers, and the notes
 the assistant summarized the call into, so an answer can be checked afterwards against what
-the model was actually given. `session.export` renders Markdown from it on
-demand rather than storing a second copy, and `session.delete` removes it: deleting has to
+the model was actually given. `session.load` answers with the whole file as a `session` event, which is what the console's
+review screen reads: every time in it (`t`, `at`) is on the session clock, which is also the
+audio's, so a line at `t = 734.2` is at 734.2 s in the audio. `session.export` renders Markdown
+from it on demand rather than storing a second copy, and `session.delete` removes it: deleting has to
 be as easy as recording. An empty session is not written at all, so an accidental start
 does not bury the ones that matter.
 
@@ -290,7 +297,23 @@ for the editor. `profile.save` writes it, creating the profile if the id is new,
 core answers with a fresh listing — to the saving console first, then to every other one,
 since two screens is a normal setup and a stale picker is a trap.
 
-A save is refused for the profile a **live** session was built from. Its context is
+`profile.delete` removes the profile's file and is answered like a save, with a fresh
+listing to every console. There is no undo; the console asks twice. Deleting a profile that
+does not exist is a `bad_request`.
+
+Each entry of `profiles` carries `chars`, the length of that profile's preamble: the text
+prefilled into the model before the conversation. `budget_chars` is how long a profile can
+be before long calls start to lose room: `[llm] context_tokens` × 4 characters, less the
+question memory (`memory_notes_chars` and `memory_literal_cap_chars`). It is **an estimate**:
+four characters per token is a rule of thumb, and the core takes `context_tokens` from the
+configuration rather than asking the model server. It is absent when `context_tokens` is not
+set (0), and `0` when the question memory alone is larger than the context.
+
+`profile.preview` takes a draft `context` and answers the requesting console with
+`preamble`: the exact text the profile would prefill, built by the same code as a real
+session and without writing anything. An empty draft previews as an empty string.
+
+A save or a delete is refused for the profile a **live** session was built from. Its context is
 already prefilled into the model's cache, so saving over it would leave the console
 showing text the model has never seen, with nothing to indicate it. Other profiles can be
 edited mid-session.

@@ -238,6 +238,10 @@ class Core:
     #: What the assistant remembers of a long call: notes on the oldest part,
     #: the rest word for word. See ``core.session.memory``.
     memory: ConversationMemory = field(default_factory=ConversationMemory)
+    #: The context the model server was started with, as declared in
+    #: ``[llm] context_tokens``. 0 means not declared. Used only to size the
+    #: warning about long profiles.
+    context_tokens: int = 0
     ask_deadline_s: float = ASK_DEADLINE_S
     ask_first_token_deadline_s: float = ASK_FIRST_TOKEN_DEADLINE_S
     summary_deadline_s: float = SUMMARY_DEADLINE_S
@@ -380,9 +384,29 @@ class Core:
                     "label": profile.label,
                     "language": profile.language,
                     "mode": profile.mode,
+                    "chars": len(profile.preamble()),
                 }
             )
-        return p.profiles(entries)
+        return p.profiles(entries, budget_chars=self.profile_budget_chars())
+
+    def profile_budget_chars(self) -> int | None:
+        """How long a profile can be before long calls lose room. An estimate.
+
+        The declared context (``[llm] context_tokens``) times four characters
+        per token, less what the question memory may take (its notes and its
+        word-for-word cap). Four characters per token is a rule of thumb, not a
+        measurement; the core does not ask the model server what its context
+        really is. ``None`` when no context size was declared, ``0`` when the
+        memory alone already exceeds it.
+        """
+        if self.context_tokens <= 0:
+            return None
+        budget = (
+            self.context_tokens * 4
+            - self.memory.notes_chars
+            - self.memory.literal_cap_chars
+        )
+        return max(0, budget)
 
     def require_history(self) -> HistoryStore:
         if self.history is None or not self.history.writable:
@@ -915,6 +939,10 @@ class Core:
                         p.export(session_id, render_markdown(recording))
                     )
                     return
+                case p.SessionLoad(session_id=session_id):
+                    recording = self.require_history().load(session_id)
+                    await connection.send(p.session(recording.to_dict()))
+                    return
                 case p.SessionDelete(session_id=session_id):
                     self.refuse_if_recording_into(session_id)
                     self.require_history().delete(session_id)
@@ -935,6 +963,18 @@ class Core:
                     await self.save_profile(command)
                     await connection.send(self.profiles_event())
                     await self.broadcast(self.profiles_event())
+                    return
+                case p.ProfileDelete(profile_id=profile_id):
+                    await self.delete_profile(profile_id)
+                    await connection.send(self.profiles_event())
+                    await self.broadcast(self.profiles_event())
+                    return
+                case p.ProfilePreview(context=context):
+                    draft = Profile(
+                        id="preview", label="preview", language="en",
+                        mode="conversational", context=context,
+                    )
+                    await connection.send(p.preamble(draft.preamble()))
                     return
                 case p.SessionStart():
                     await self.start_session()
@@ -1234,6 +1274,16 @@ class Core:
             log.info("recorded session to %s", path)
         except (HistoryError, OSError):
             log.exception("could not write the session recording")
+
+    async def delete_profile(self, profile_id: str) -> None:
+        """Remove a profile, unless the live session was built from it."""
+        if self.state.phase is SessionPhase.LIVE and profile_id == self.state.profile_id:
+            raise TransitionError(
+                f"profile {profile_id!r} is in use by the live session. "
+                "Stop the session first."
+            )
+        self.profiles.delete(profile_id)
+        log.info("deleted profile %s", profile_id)
 
     async def save_profile(self, command: p.ProfileSave) -> None:
         """Persist an edited profile.

@@ -79,6 +79,11 @@ backend = "openai"
 base_url = "http://127.0.0.1:8080"
 model = "local"
 temperature = 0.3
+# The context the model server was started with (llama-server -c 16384). The core
+# does not ask the server, so say it here: it is only used to warn, in the
+# console, when a profile is long enough to leave little room for the
+# conversation (4 characters per token is an estimate). 0 = not declared.
+context_tokens = 16384
 # Most characters of transcript one hint carries (about 3k tokens). A longer call
 # moves the window forward in one jump instead of outgrowing the model's context.
 # Conservative and untuned: M0 should set it. 0 sends the whole transcript.

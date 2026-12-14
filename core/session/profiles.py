@@ -177,6 +177,17 @@ class ProfileStore:
             raise
         return path
 
+    def delete(self, profile_id: str) -> None:
+        """Remove a profile's file. There is no undo: the console asks twice."""
+        self._check_id(profile_id)
+        path = self.directory / f"{profile_id}.json"
+        try:
+            os.unlink(path)
+        except FileNotFoundError as exc:
+            raise ProfileError(f"no profile {profile_id!r} in {self.directory}") from exc
+        except OSError as exc:
+            raise ProfileError(f"could not delete profile: {exc}") from exc
+
     @staticmethod
     def _check_id(profile_id: str) -> None:
         # Profile ids come from the console and index the filesystem, so an id
