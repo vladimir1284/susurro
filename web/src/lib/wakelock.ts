@@ -16,15 +16,26 @@ export function supported(nav: object = navigator): boolean {
 export function createWakeLock(nav: object = navigator, doc: Document = document) {
   let wanted = false;
   let sentinel: Sentinel | null = null;
+  // A request in flight. Without it, hold(true) and a visibility change both
+  // ask, and the first lock granted is orphaned: nothing would release it.
+  let pending: Promise<void> | null = null;
 
   const acquire = async () => {
     const api = (nav as WakeLockNav).wakeLock;
-    if (!api || !wanted || (sentinel && !sentinel.released)) return;
-    try {
-      sentinel = await api.request("screen");
-    } catch {
-      sentinel = null; // denied (low battery, hidden page): try again on the next visibility change
-    }
+    if (!api || !wanted || pending || (sentinel && !sentinel.released)) return;
+    pending = (async () => {
+      try {
+        const granted = await api.request("screen");
+        // hold(false) may have come while the request was in flight.
+        if (wanted) sentinel = granted;
+        else void granted.release().catch(() => {});
+      } catch {
+        sentinel = null; // denied (low battery, hidden page): try again on the next visibility change
+      } finally {
+        pending = null;
+      }
+    })();
+    await pending;
   };
   const onVisible = () => {
     if (doc.visibilityState === "visible") void acquire();

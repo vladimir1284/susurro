@@ -24,7 +24,7 @@ class App {
   token = params.get("token") ?? "";
   // `?profile=` preselects; `?mode=` overrides the profile's hint style, only when present.
   presetProfile = params.get("profile") ?? "";
-  presetMode = params.get("mode");
+  presetMode = HINT_STYLES.find((style) => style === params.get("mode")) ?? null;
 
   // UI state.
   profileId = $state(this.presetProfile);
@@ -47,6 +47,9 @@ class App {
   previewsPending = $state(0);
 
   private link: Link | null = null;
+  private notesBeforeReconnect = new Set<string>();
+  // A Start waiting for the core to accept its `session.config`.
+  private startPending = false;
 
   start(): void {
     this.link = connectLink({
@@ -81,7 +84,33 @@ class App {
     if (event.type === "transcript.final" || event.type === "transcript.partial" || event.type === "note") {
       this.clockAt = { t: event.t, at: Date.now() };
     }
-    if (event.type === "note" && this.s.notes.length !== before.notes.length) this.notesExported = false;
+    if (event.type === "connection") {
+      // The reducer drops the session's notes on reconnect and the core sends
+      // them again: those are not new, and do not undo an export.
+      if (event.connected) this.notesBeforeReconnect = new Set(before.notes.map((n) => n.id));
+      this.levels = {};
+    }
+    if (
+      event.type === "note" &&
+      this.s.notes.length !== before.notes.length &&
+      !this.notesBeforeReconnect.has(event.note_id)
+    ) {
+      this.notesExported = false;
+    }
+    if (this.startPending) {
+      if (event.type === "state" && event.session === "configured") {
+        this.startPending = false;
+        this.send({ type: "session.start" });
+      } else if (
+        event.type === "error" || event.type === "connection" ||
+        (event.type === "state" && event.session === "live")
+      ) {
+        // Refused, the link dropped, or another console already started one.
+        // A state still idle may be a lane change broadcast before the config
+        // was read, so it does not cancel.
+        this.startPending = false;
+      }
+    }
     if (event.type === "state" && event.session === "live" && !isLive(before)) {
       this.clockAt = null;
       this.pinned = true;
@@ -118,8 +147,11 @@ class App {
     if (this.recordChoice !== null && this.s.recordFromConsole) config.record = this.recordChoice;
     this.sessionMode = mode;
     this.hintStyle = null;
+    // Start only once the core has accepted the configuration: sent together, a
+    // refused config would still be followed by a Start, which goes live with
+    // whatever profile was configured before while the screen shows this one.
+    this.startPending = true;
     this.send(config);
-    this.send({ type: "session.start" });
     this.recordChoice = null;
   }
 

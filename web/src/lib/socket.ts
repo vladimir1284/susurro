@@ -45,10 +45,18 @@ export function connectLink(options: LinkOptions): Link {
       options.onOpen?.();
     });
     socket.addEventListener("message", (event) => {
+      let parsed: AppEvent;
       try {
-        options.onEvent(JSON.parse(String(event.data)) as AppEvent);
+        parsed = JSON.parse(String(event.data)) as AppEvent;
       } catch {
-        // A frame that is not JSON is not ours to interpret.
+        return; // A frame that is not JSON is not ours to interpret.
+      }
+      try {
+        options.onEvent(parsed);
+      } catch (error) {
+        // A bug in handling one event must not pass for a quiet connection:
+        // say which event broke, and keep handling the next ones.
+        console.error(`console: could not apply a ${parsed?.type ?? "?"} event`, error);
       }
     });
     socket.addEventListener("close", (event) => {
