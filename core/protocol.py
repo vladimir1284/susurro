@@ -391,18 +391,32 @@ def context(notes: int, literal_lines: int, compacting: bool, omitted: bool) -> 
     )
 
 
-def profiles(entries: list[dict[str, str]]) -> str:
+def profiles(entries: list[dict[str, Any]], *, budget_chars: int | None = None) -> str:
     """The profiles the core can load.
 
     Sent on request and after ``session.config`` fails to find one. Without it
     a console has to be told profile ids out of band, which in practice meant
     hand-editing a URL.
+
+    Each entry may carry ``chars``, the length of the profile's preamble: what
+    is prefilled into the model before the conversation. ``budget_chars`` is
+    how much of the declared context a profile may use before long calls lose
+    room (an estimate, see ``Core.profile_budget_chars``); omitted when the
+    core was not told the context size.
     """
     for entry in entries:
         missing = {"id", "label", "language", "mode"} - set(entry)
         if missing:
             raise MalformedMessage(f"profile entry missing {sorted(missing)}")
-    return json.dumps({"type": "profiles", "profiles": entries})
+    event: dict[str, Any] = {"type": "profiles", "profiles": entries}
+    if budget_chars is not None:
+        event["budget_chars"] = budget_chars
+    return json.dumps(event)
+
+
+def preamble(text: str) -> str:
+    """What a profile draft would prefill into the model, exactly."""
+    return json.dumps({"type": "preamble", "chars": len(text), "text": text})
 
 
 def profile(entry: dict[str, Any]) -> str:
@@ -673,6 +687,20 @@ class ProfileRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class ProfileDelete:
+    """Remove a profile's file."""
+
+    profile_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProfilePreview:
+    """Ask what a draft context would prefill into the model, without saving it."""
+
+    context: dict[str, str]
+
+
+@dataclass(frozen=True, slots=True)
 class ProfileSave:
     """Write a profile. Creates it if the id is new.
 
@@ -716,6 +744,8 @@ ConsoleCommand = (
     | ProfilesRequest
     | ProfileRequest
     | ProfileSave
+    | ProfileDelete
+    | ProfilePreview
     | SessionsRequest
     | SessionExport
     | SessionDelete
@@ -753,6 +783,8 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "profile.save": frozenset(
         {"type", "profile_id", "label", "language", "mode", "context"}
     ),
+    "profile.delete": frozenset({"type", "profile_id"}),
+    "profile.preview": frozenset({"type", "context"}),
 }
 
 
@@ -859,17 +891,12 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
         return SessionDelete(session_id=_require_identifier(obj, "session_id"))
     if kind == "profile.request":
         return ProfileRequest(profile_id=_require_identifier(obj, "profile_id"))
+    if kind == "profile.delete":
+        return ProfileDelete(profile_id=_require_identifier(obj, "profile_id"))
+    if kind == "profile.preview":
+        return ProfilePreview(context=_require_context(obj))
     if kind == "profile.save":
-        context = _require(obj, "context", dict)
-        unknown = set(context) - CONTEXT_SECTIONS
-        if unknown:
-            raise MalformedMessage(
-                f"unknown context section(s) {sorted(unknown)}; "
-                f"expected {sorted(CONTEXT_SECTIONS)}"
-            )
-        for key, value in context.items():
-            if not isinstance(value, str):
-                raise MalformedMessage(f"context.{key} must be a string")
+        context = _require_context(obj)
         label = _require(obj, "label", str)
         if not label.strip():
             raise MalformedMessage("label must not be blank")
@@ -881,6 +908,21 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
             context=dict(context),
         )
     return SessionStop()
+
+
+def _require_context(obj: dict[str, Any]) -> dict[str, str]:
+    """A profile's context object: known sections only, each a string."""
+    context = _require(obj, "context", dict)
+    unknown = set(context) - CONTEXT_SECTIONS
+    if unknown:
+        raise MalformedMessage(
+            f"unknown context section(s) {sorted(unknown)}; "
+            f"expected {sorted(CONTEXT_SECTIONS)}"
+        )
+    for key, value in context.items():
+        if not isinstance(value, str):
+            raise MalformedMessage(f"context.{key} must be a string")
+    return dict(context)
 
 
 def _require_identifier(obj: dict[str, Any], key: str) -> str:

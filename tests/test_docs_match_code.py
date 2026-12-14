@@ -86,6 +86,7 @@ class TestDocumentedExamples:
             "session.stop", "profiles.request", "profile.request", "profile.save",
             "sessions.request", "session.export", "session.delete",
             "session.delete_audio", "recording.set",
+            "profile.delete", "profile.preview", "preamble",
         }
         unknown = {e["type"] for e in self.examples()} - known
         assert not unknown, f"documented message types the code does not know: {unknown}"
