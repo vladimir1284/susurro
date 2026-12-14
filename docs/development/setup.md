@@ -25,6 +25,10 @@ susurro/
 │   ├── main.py
 │   └── backends/      # file.py (replay), pulse.py, pipewire.py (never executed)
 ├── console/           # static web UI, no build step; state.js is pure
+├── web/               # source of the new console (Svelte + Tailwind); see below
+├── console-next/      # its compiled output, committed
+├── tokens/            # colour tokens of the new console, and their contrast report
+├── tools/             # check_contrast.py
 ├── bench/             # M0 harness: metrics.py, report.py, run.py
 │   └── results/       # committed measurements, one file per run
 ├── tests/
@@ -190,6 +194,25 @@ transcript, audio); during the call it shows what is being written and can lower
 stopping. While a session is being recorded, a red indicator sits in the header saying so
 ("● recording" or "● recording audio") — the one thing a user must not have to go looking
 for.
+
+### The new console (in progress)
+
+A new console is being built in `web/` (Svelte 5, Tailwind 4, TypeScript), replacing the
+static one phase by phase. It is built to `console-next/`, which is **committed**, so that
+running Susurro never needs Node. Today it covers the live call (hint, transcript, notes,
+questions), Home (profile, record level, start, the notes of the last session) and Audio.
+Profile editing and session history are still only in the previous console, which stays the
+one the core serves by default. To try the new one:
+
+```bash
+.venv/bin/susurro-core --config core.toml --console-dir console-next
+```
+
+To change it: Node of the major version in `.nvmrc`, then `cd web && npm ci`, and
+`npm run dev` (a dev server that proxies the WebSocket to a core on port 8723; open
+`http://localhost:5173/?token=…`), `npm run check`, `npm test`, and `npm run build` to
+rewrite `console-next/`. CI fails if the committed build differs from what the source
+produces.
 
 ## Contributing
 

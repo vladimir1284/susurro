@@ -25,6 +25,10 @@ susurro/
 │   ├── main.py
 │   └── backends/      # file.py (reproducción), pulse.py, pipewire.py (nunca ejecutado)
 ├── console/           # interfaz web estática, sin build; state.js es puro
+├── web/               # fuente de la consola nueva (Svelte + Tailwind); ver abajo
+├── console-next/      # su salida compilada, commiteada
+├── tokens/            # tokens de color de la consola nueva y su informe de contraste
+├── tools/             # check_contrast.py
 ├── bench/             # arnés M0: metrics.py, report.py, run.py
 │   └── results/       # mediciones versionadas, un fichero por ejecución
 ├── tests/
@@ -195,6 +199,25 @@ transcript, audio); durante la llamada muestra qué se está escribiendo y puede
 parar. Mientras una sesión se graba, un indicador rojo en la cabecera lo dice
 ("● recording" o "● recording audio"): lo único que un usuario no debe tener que ir a
 buscar.
+
+### La consola nueva (en curso)
+
+Se está construyendo una consola nueva en `web/` (Svelte 5, Tailwind 4, TypeScript) que
+sustituirá a la estática fase por fase. Se compila a `console-next/`, que está
+**commiteado**, para que usar Susurro nunca exija Node. Hoy cubre la llamada en vivo (pista,
+transcripción, notas, preguntas), Inicio (perfil, nivel de grabación, empezar, las notas de
+la última sesión) y Audio. Editar perfiles y el historial de sesiones siguen solo en la
+consola anterior, que sigue siendo la que sirve el núcleo por defecto. Para probar la nueva:
+
+```bash
+.venv/bin/susurro-core --config core.toml --console-dir console-next
+```
+
+Para modificarla: Node de la versión mayor de `.nvmrc`, luego `cd web && npm ci`, y
+`npm run dev` (servidor de desarrollo que reenvía el WebSocket a un núcleo en el puerto 8723;
+abre `http://localhost:5173/?token=…`), `npm run check`, `npm test` y `npm run build` para
+reescribir `console-next/`. CI falla si el build commiteado difiere de lo que produce la
+fuente.
 
 ## Contribuir
 

@@ -42,6 +42,30 @@ jobs:
       - name: Lint
         run: ruff check .
 
+      # The console (web/) is built with Node and the build is committed, so that
+      # running the product needs no Node. The Node major lives in .nvmrc only.
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Console - install, check, unit tests
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm test
+
+      - name: Console - the committed build matches its source
+        working-directory: web
+        run: |
+          npm run build
+          git diff --exit-code -- ../console-next
+
+      - name: Colour tokens - contrast
+        run: python tools/check_contrast.py
+
       # Keyed on the resolved Playwright version: a cache keyed on anything
       # looser serves a browser the client refuses to drive.
       - name: Resolve Playwright version

@@ -211,6 +211,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--token", help="shared token; generated if absent")
     parser.add_argument("--profiles", type=Path, help="directory of profile JSON files")
     parser.add_argument(
+        "--console-dir",
+        type=Path,
+        help="serve this directory as the console instead of the bundled one "
+        "(for trying the new console, built to console-next/, before it replaces "
+        "the bundled one)",
+    )
+    parser.add_argument(
         "--allow-public-bind",
         action="store_true",
         help="permit binding 0.0.0.0; refused otherwise",
@@ -232,6 +239,7 @@ def resolve(args: argparse.Namespace, config: dict[str, Any]) -> dict[str, Any]:
         "port": args.port or server.get("port", DEFAULT_PORT),
         "token": args.token or server.get("token", ""),
         "profiles": args.profiles or Path(server.get("profiles", DEFAULT_PROFILES)),
+        "console": args.console_dir or CONSOLE_ROOT,
     }
 
 
@@ -296,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"console: {url}", flush=True)
     print(f"profiles: {settings['profiles']} {core.profiles.list_ids()}", flush=True)
     try:
-        asyncio.run(run(core, settings["host"], settings["port"], CONSOLE_ROOT))
+        asyncio.run(run(core, settings["host"], settings["port"], settings["console"]))
     except KeyboardInterrupt:
         return 130
     return 0
