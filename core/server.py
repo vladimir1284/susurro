@@ -868,6 +868,10 @@ class Core:
             for note in user_notes:
                 await connection.send(p.note(note.note_id, note.text, note.t))
             await connection.send(self.context_event())
+        elif user_notes:
+            # The notes of the last session outlive Stop, so a console that
+            # connects afterwards can still show and export them.
+            await connection.send(self._notes_event(user_notes))
         try:
             async for message in connection:
                 try:
@@ -951,7 +955,8 @@ class Core:
                     self.reset_hint_window()
                     self.memory.reset()
                     self._asks.clear()
-                    self._user_notes.clear()
+                    # Notes are kept: they stay until the next Start or
+                    # `notes.clear`, so they can be exported after Stop.
                 case p.HintRequest(mode=mode):
                     await self.request_hint(mode)
                     return
@@ -997,6 +1002,9 @@ class Core:
                     log.info("automatic hints %s from the console", "on" if enabled else "off")
                 case p.NoteAdd(text=text):
                     await self.add_note(text)
+                    return
+                case p.NotesClear():
+                    await self.clear_notes()
                     return
         except (
             TransitionError,
@@ -1154,6 +1162,21 @@ class Core:
             self._recording.user_notes.append(note)
         await self.broadcast(p.note(note.note_id, note.text, note.t))
         await self.checkpoint()
+
+    @staticmethod
+    def _notes_event(notes: list[UserNote]) -> str:
+        return p.notes([(n.note_id, n.text, n.t) for n in notes])
+
+    async def clear_notes(self) -> None:
+        """Forget the notes kept from the last session.
+
+        Refused during a live session: they belong to it, and the recording is
+        still collecting them.
+        """
+        if self.state.phase is SessionPhase.LIVE:
+            raise TransitionError("notes can only be cleared when no session is live")
+        self._user_notes.clear()
+        await self.broadcast(self._notes_event([]))
 
     def record_hint(
         self,

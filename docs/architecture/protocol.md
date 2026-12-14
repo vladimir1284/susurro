@@ -77,6 +77,7 @@ Bidirectional JSON. No binary frames.
 {"type":"ask.end","ask_id":"q-4","reason":"complete","tokens":27,"ttft_ms":1400}
 {"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
 {"type":"note","note_id":"n-3","text":"ask for the RHI sample file","t":734.2}
+{"type":"notes","notes":[{"note_id":"n-3","text":"ask for the RHI sample file","t":734.2}]}
 {"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational"}]}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…"}}}
 {"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
@@ -145,6 +146,7 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"bleed.set","ratio":3}
 {"type":"hints.auto","enabled":false}
 {"type":"note.add","text":"ask for the RHI sample file"}
+{"type":"notes.clear"}
 {"type":"session.config","profile_id":"backend-role-acme","language":"en","mode":"conversational","record":"audio"}
 {"type":"session.start"}
 {"type":"recording.set","level":"transcript"}
@@ -315,6 +317,14 @@ transcript lines carry, so a note sorts among the lines it was written next to. 
 is sent it as `note`. A note is at most 2000 characters, and blank ones are refused. A
 recording keeps notes in `user_notes`; the export shows each one where it was typed and lists
 them all again at the end.
+
+Notes outlive *Stop*. The core keeps them until the next `session.start` or `notes.clear`,
+whether or not the session was recorded, so they can still be read and exported afterwards.
+With recording off they live **only in the core's memory**: restarting the core loses them.
+A console that connects while no session is live is sent the kept notes, if there are any, as
+one `notes` event with the whole list (a console that has none is sent nothing).
+`notes.clear` forgets them and is answered with an empty `notes` to every console; during a
+live session it is refused with `bad_transition`, since the notes belong to that session.
 
 `state` reports what the two models are actually doing. `stt` is `loading` while weights
 are being read — a first run downloads them, which takes minutes — and `ready` afterwards.

@@ -498,6 +498,22 @@ class TestNoteAdd:
         event = json.loads(p.note("n-1", "fix RHI", 12.5))
         assert event == {"type": "note", "note_id": "n-1", "text": "fix RHI", "t": 12.5}
 
+    def test_the_kept_notes_travel_as_one_list(self) -> None:
+        event = json.loads(p.notes([("n-1", "fix RHI", 12.5), ("n-2", "price", 40.0)]))
+        assert event == {
+            "type": "notes",
+            "notes": [
+                {"note_id": "n-1", "text": "fix RHI", "t": 12.5},
+                {"note_id": "n-2", "text": "price", "t": 40.0},
+            ],
+        }
+        assert json.loads(p.notes([])) == {"type": "notes", "notes": []}
+
+    def test_clearing_takes_no_fields(self) -> None:
+        assert p.parse_console_command('{"type":"notes.clear"}') == p.NotesClear()
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command('{"type":"notes.clear","all":true}')
+
 
 class TestRecordingLevels:
     CONFIG = {"type": "session.config", "profile_id": "p", "language": "es",
