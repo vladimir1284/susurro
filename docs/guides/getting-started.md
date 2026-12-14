@@ -43,7 +43,7 @@ whole system apart from the two expensive pieces.
 
 ```bash
 .venv/bin/pip install -e ".[core,whisper,openai,vad]"
-.venv/bin/pip install --no-deps silero-vad
+.venv/bin/pip install --no-deps silero-vad==6.2.3
 ```
 
 The last line is separate on purpose. `silero-vad` declares a dependency on torch, and

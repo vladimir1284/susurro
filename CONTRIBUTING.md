@@ -25,7 +25,7 @@ not leave out a run that failed a gate — a failure on your hardware is the res
 sudo apt-get install -y libopus0          # opuslib binds it through ctypes
 python3 -m venv .venv
 .venv/bin/pip install -e ".[core,openai,whisper,dev]"
-.venv/bin/pip install --no-deps silero-vad   # ONNX model only; the package declares torch
+.venv/bin/pip install --no-deps silero-vad==6.2.3   # ONNX model only; the package declares torch
 .venv/bin/playwright install chromium     # for the console tests
 .venv/bin/python -m pytest -q
 .venv/bin/ruff check .
