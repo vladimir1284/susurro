@@ -11,7 +11,7 @@
 
 import type {
   AppEvent, DeviceLane, DeviceSource, Lane, Level, Probe, ProfileEntry,
-  RecordLevel, SessionEntry,
+  ProfileFull, RecordLevel, SessionEntry,
 } from "./protocol";
 
 export interface Line { lane: Lane; text: string; t: number; seq: number }
@@ -43,6 +43,9 @@ export interface State {
   session: string;
   // What the core will load, so the console can offer a choice.
   profiles: ProfileEntry[];
+  // How long a profile can be before long calls lose room: the core's estimate
+  // from the declared context. Null when the core was not told the context.
+  budgetChars: number | null;
   lanes: Record<Lane, string>;
   // Mic sound quieter than this many times the far lane is taken for the
   // speakers and silenced. 0 is off. Null until the core reports it.
@@ -65,8 +68,10 @@ export interface State {
   context: Context | null;
   // The profile open in the editor, or null. Held apart from `profiles`, which
   // carries labels only.
-  editing: Record<string, unknown> | null;
+  editing: ProfileFull | null;
   saved: unknown;
+  // The last exact preamble the core built for a draft (`profile.preview`).
+  preamble: { chars: number; text: string } | null;
   // The last few measured times to first token. The median of a handful says
   // whether a call is inside the latency budget; one number swings too much.
   latencies: number[];
@@ -95,6 +100,7 @@ export function initial(): State {
     refused: false,
     session: "idle",
     profiles: [],
+    budgetChars: null,
     lanes: { mic: "down", far: "down" },
     bleedRatio: null,
     hintsAuto: null,
@@ -108,6 +114,7 @@ export function initial(): State {
     context: null,
     editing: null,
     saved: null,
+    preamble: null,
     latencies: [],
     recording: false,
     recordLevel: "off",
@@ -184,7 +191,10 @@ export function apply(state: State, event: AppEvent): State {
     }
 
     case "profiles":
-      return { ...state, profiles: event.profiles };
+      return { ...state, profiles: event.profiles, budgetChars: event.budget_chars ?? null };
+
+    case "preamble":
+      return { ...state, preamble: { chars: event.chars, text: event.text } };
 
     case "sessions":
       return {

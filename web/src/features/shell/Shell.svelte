@@ -8,10 +8,11 @@
   import { app } from "../../lib/store.svelte";
   import { view, type Route } from "../../lib/view.svelte";
 
-  let { children }: { children: Snippet } = $props();
+  let { children, wide = false }: { children: Snippet; wide?: boolean } = $props();
   let theme = $state<ThemeChoice>(savedTheme());
   const nav: { route: Route; label: string; icon: string }[] = [
     { route: "/", label: "Home", icon: "⌂" },
+    { route: "/profiles", label: "Profiles", icon: "☰" },
     { route: "/audio", label: "Audio", icon: "♪" },
   ];
 </script>
@@ -38,6 +39,6 @@
         onchange={(id) => { theme = id as ThemeChoice; applyTheme(theme); }}
       />
     </header>
-    <main class="mx-auto w-full max-w-2xl flex-1 p-4">{@render children()}</main>
+    <main class="mx-auto w-full flex-1 p-4 {wide ? 'max-w-5xl' : 'max-w-2xl'}">{@render children()}</main>
   </div>
 </div>

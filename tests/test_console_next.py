@@ -72,13 +72,13 @@ class Served:
         asyncio.run_coroutine_threadsafe(close(), self.loop).result(timeout=5)
 
 
-@pytest.fixture
-def served() -> Iterator[Served]:
+def _run_core(profiles: Path) -> Iterator[Served]:
     core = Core(
-        profiles=ProfileStore(FIXTURES),
+        profiles=ProfileStore(profiles),
         recognizer=ScriptedRecognizer(script=list(SCRIPT), partial_every=2),
         generator=CannedHintGenerator(chunk_delay_s=0.01),
         token=TOKEN,
+        context_tokens=16384,
     )
     ready = threading.Event()
     port: list[int] = []
@@ -102,6 +102,30 @@ def served() -> Iterator[Served]:
     yield Served(f"http://127.0.0.1:{port[0]}", core, loop)
     loop.call_soon_threadsafe(shutdown.set)
     thread.join(timeout=5)
+
+
+@pytest.fixture
+def served() -> Iterator[Served]:
+    yield from _run_core(FIXTURES)
+
+
+@pytest.fixture
+def writable(tmp_path: Path) -> Iterator[Served]:
+    """A core whose profiles directory can be written and emptied."""
+    import shutil
+
+    directory = tmp_path / "profiles"
+    directory.mkdir()
+    for name in ("en-technical-backend.json", "es-business-industrial.json"):
+        shutil.copy(FIXTURES / name, directory)
+    yield from _run_core(directory)
+
+
+@pytest.fixture
+def empty(tmp_path: Path) -> Iterator[Served]:
+    directory = tmp_path / "profiles"
+    directory.mkdir()
+    yield from _run_core(directory)
 
 
 def open_home(page: Page, served: Served, **params: str) -> None:
@@ -400,3 +424,187 @@ class TestDesktop:
             expect(page.locator(tid("note-item"))).to_contain_text("wide note")
         finally:
             context.close()
+
+
+def open_profiles(page: Page, served: Served) -> None:
+    page.goto(f"{served.url}/?token={TOKEN}")
+    expect(page.locator(tid("profile"))).to_be_enabled()
+    page.locator(tid("nav-profiles")).click()
+
+
+class TestProfileList:
+    def test_the_list_shows_each_profile_with_its_size(self, page: Page, writable: Served) -> None:
+        open_profiles(page, writable)
+        cards = page.locator(tid("profile-card"))
+        expect(cards).to_have_count(2)
+        # Alphabetical by label, size as an estimate.
+        expect(cards.first).to_contain_text("tokens")
+        expect(cards.first).to_contain_text("≈")
+
+    def test_delete_takes_two_presses_and_removes_the_file(
+        self, page: Page, writable: Served
+    ) -> None:
+        open_profiles(page, writable)
+        victim = "es-business-industrial"
+        page.locator(tid(f"profile-delete-{victim}")).click()
+        expect(page.locator(tid("profile-delete-warning"))).to_contain_text(f"profiles/{victim}.json")
+        assert (writable.core.profiles.directory / f"{victim}.json").exists()
+        page.locator(tid(f"profile-delete-{victim}")).click()
+        expect(page.locator(tid("profile-card"))).to_have_count(1)
+        assert not (writable.core.profiles.directory / f"{victim}.json").exists()
+
+    def test_with_no_profiles_the_first_screen_offers_to_create_one(
+        self, page: Page, empty: Served
+    ) -> None:
+        page.goto(f"{empty.url}/?token={TOKEN}")
+        expect(page.locator(tid("first-run"))).to_be_visible()
+        expect(page.locator(tid("start"))).to_be_disabled()
+        page.locator(tid("first-profile")).click()
+        expect(page.locator(tid("editor-label"))).to_be_enabled()
+
+
+class TestProfileEditor:
+    def edit(self, page: Page, served: Served, profile: str = "en-technical-backend") -> None:
+        open_profiles(page, served)
+        page.locator(tid(f"profile-edit-{profile}")).click()
+        expect(page.locator(tid("editor"))).to_have_attribute("data-loaded", "true")
+
+    def test_it_opens_filled_and_save_waits_for_a_change(self, page: Page, writable: Served) -> None:
+        self.edit(page, writable)
+        expect(page.locator(tid("editor-label"))).to_have_value(
+            "Senior backend / platform engineer — English technical screen"
+        )
+        expect(page.locator(tid("editor-resume"))).not_to_have_value("")
+        expect(page.locator(tid("editor-file"))).to_contain_text("profiles/en-technical-backend.json")
+        expect(page.locator(tid("editor-save"))).to_be_disabled()
+        page.fill(tid("editor-label"), "Renamed from the console")
+        expect(page.locator(tid("editor-save"))).to_be_enabled()
+
+    def test_an_edit_is_saved_and_chosen_for_the_next_start(
+        self, page: Page, writable: Served
+    ) -> None:
+        self.edit(page, writable)
+        page.fill(tid("editor-label"), "Renamed from the console")
+        page.fill(tid("editor-notes"), "remember the cutover story")
+        page.locator(tid("editor-save")).click()
+        expect(page.locator(tid("editor-status"))).to_have_text("saved")
+        saved = writable.core.profiles.load("en-technical-backend")
+        assert saved.label == "Renamed from the console"
+        assert saved.context["notes"] == "remember the cutover story"
+        page.locator(tid("nav-home")).click()
+        expect(page.locator(tid("profile"))).to_have_value("en-technical-backend")
+        expect(page.locator(f'{tid("profile")} option[value="en-technical-backend"]')).to_contain_text(
+            "Renamed from the console"
+        )
+
+    def test_the_hint_style_is_saved_and_start_sends_it(self, page: Page, writable: Served) -> None:
+        # F1 from the other side: the style chosen in the editor is the session's.
+        self.edit(page, writable)
+        page.locator(tid("editor-mode-business")).click()
+        page.locator(tid("editor-save")).click()
+        expect(page.locator(tid("editor-status"))).to_have_text("saved")
+        assert writable.core.profiles.load("en-technical-backend").mode == "business"
+        page.locator(tid("nav-home")).click()
+        page.locator(tid("start")).click()
+        expect(page.locator(tid("session-pill"))).to_contain_text("live")
+        expect(page.locator(tid("hint-style-business"))).to_have_attribute("aria-pressed", "true")
+
+    def test_the_first_profile_can_be_created_from_nothing(self, page: Page, empty: Served) -> None:
+        page.goto(f"{empty.url}/?token={TOKEN}")
+        page.locator(tid("first-profile")).click()
+        expect(page.locator(tid("editor-label"))).to_be_enabled()
+        page.fill(tid("editor-label"), "Reunión de cliente — industrial")
+        page.fill(tid("editor-resume"), "Fifteen years of backend work.")
+        page.locator(tid("editor-save")).click()
+        expect(page.locator(tid("editor-status"))).to_have_text("saved")
+        assert empty.core.profiles.list_ids() == ["reunion-de-cliente-industrial"]
+        page.locator(tid("nav-home")).click()
+        expect(page.locator(tid("profile"))).to_have_value("reunion-de-cliente-industrial")
+        expect(page.locator(tid("start"))).to_be_enabled()
+
+    def test_a_profile_needs_a_label_and_some_text(self, page: Page, empty: Served) -> None:
+        page.goto(f"{empty.url}/?token={TOKEN}")
+        page.locator(tid("new")).click()
+        expect(page.locator(tid("editor-label"))).to_be_enabled()
+        page.fill(tid("editor-label"), "Only a label")
+        expect(page.locator(tid("editor-issues"))).to_contain_text("at least one section")
+        expect(page.locator(tid("editor-save"))).to_be_disabled()
+        page.fill(tid("editor-resume"), "   ")
+        expect(page.locator(tid("editor-save"))).to_be_disabled()
+        page.fill(tid("editor-resume"), "now there is text")
+        expect(page.locator(tid("editor-save"))).to_be_enabled()
+
+    def test_a_template_sets_the_style_and_prompts_without_filling_text(
+        self, page: Page, empty: Served
+    ) -> None:
+        page.goto(f"{empty.url}/?token={TOKEN}")
+        page.locator(tid("new")).click()
+        page.locator(tid("template-technical-interview")).click()
+        # Prompts are placeholders: nothing is written into the profile.
+        expect(page.locator(tid("editor-resume"))).to_have_value("")
+        expect(page.locator(tid("editor-resume"))).to_have_attribute("placeholder", __import__("re").compile("CV"))
+        expect(page.locator(tid("editor-mode-technical"))).to_have_attribute("aria-checked", "true")
+        expect(page.locator(tid("editor-save"))).to_be_disabled()
+
+    def test_duplicate_makes_a_new_file_and_leaves_the_original(
+        self, page: Page, writable: Served
+    ) -> None:
+        open_profiles(page, writable)
+        page.locator(tid("profile-duplicate-en-technical-backend")).click()
+        expect(page.locator(tid("editor"))).to_have_attribute("data-loaded", "true")
+        label = page.locator(tid("editor-label"))
+        expect(label).to_have_value(__import__("re").compile(r"\(copy\)$"))
+        expect(page.locator(tid("editor-save"))).to_be_enabled()
+        original = writable.core.profiles.load("en-technical-backend")
+        page.locator(tid("editor-save")).click()
+        expect(page.locator(tid("editor-status"))).to_have_text("saved")
+        ids = writable.core.profiles.list_ids()
+        assert len(ids) == 3 and "en-technical-backend" in ids
+        assert writable.core.profiles.load("en-technical-backend") == original
+
+    def test_leaving_with_unsaved_changes_asks_first(self, page: Page, writable: Served) -> None:
+        self.edit(page, writable)
+        page.fill(tid("editor-label"), "Changed")
+        page.locator(tid("editor-close")).click()
+        expect(page.locator(tid("confirm-discard-dialog"))).to_be_visible()
+        page.locator(tid("confirm-cancel")).click()
+        expect(page.locator(tid("editor-label"))).to_have_value("Changed")
+        page.locator(tid("editor-close")).click()
+        page.locator(tid("confirm-discard")).click()
+        expect(page.locator(tid("profile-card")).first).to_be_visible()
+        assert writable.core.profiles.load("en-technical-backend").label != "Changed"
+
+    def test_leaving_without_changes_does_not_ask(self, page: Page, writable: Served) -> None:
+        self.edit(page, writable)
+        page.locator(tid("editor-close")).click()
+        expect(page.locator(tid("profile-card")).first).to_be_visible()
+
+    def test_the_preview_is_what_the_core_builds_byte_for_byte(
+        self, page: Page, writable: Served
+    ) -> None:
+        self.edit(page, writable)
+        expected = writable.core.profiles.load("en-technical-backend").preamble()
+        expect(page.locator(tid("preview-text"))).to_have_text(expected, use_inner_text=False)
+        # The preview follows the draft, from the core, after a pause in typing.
+        page.fill(tid("editor-notes"), "a brand new standing note")
+        expect(page.locator(tid("preview-text"))).to_contain_text("a brand new standing note")
+        draft = {k: page.input_value(tid(f"editor-{k}")) for k in ("resume", "role", "notes")}
+        from core.session.profiles import Profile
+
+        built = Profile(id="x", label="x", language="en", mode="technical", context=draft).preamble()
+        assert page.locator(tid("preview-text")).text_content() == built
+
+    def test_the_size_counts_the_characters_the_core_counts(
+        self, page: Page, writable: Served
+    ) -> None:
+        self.edit(page, writable)
+        chars = len(writable.core.profiles.load("en-technical-backend").preamble())
+        expect(page.locator(tid("size-meter"))).to_contain_text(f"{chars:,} characters")
+        expect(page.locator(tid("size-meter"))).to_contain_text("(estimate)")
+
+    def test_a_huge_profile_is_flagged_as_too_large(self, page: Page, empty: Served) -> None:
+        page.goto(f"{empty.url}/?token={TOKEN}")
+        page.locator(tid("new")).click()
+        expect(page.locator(tid("editor-label"))).to_be_enabled()
+        page.fill(tid("editor-resume"), "x" * 40_000)
+        expect(page.locator(tid("size-danger"))).to_be_visible()

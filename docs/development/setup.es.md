@@ -206,8 +206,9 @@ Se está construyendo una consola nueva en `web/` (Svelte 5, Tailwind 4, TypeScr
 sustituirá a la estática fase por fase. Se compila a `console-next/`, que está
 **commiteado**, para que usar Susurro nunca exija Node. Hoy cubre la llamada en vivo (pista,
 transcripción, notas, preguntas), Inicio (perfil, nivel de grabación, empezar, las notas de
-la última sesión) y Audio. Editar perfiles y el historial de sesiones siguen solo en la
-consola anterior, que sigue siendo la que sirve el núcleo por defecto. Para probar la nueva:
+la última sesión), Perfiles (crear, editar, duplicar, borrar, con el tamaño de lo que el
+modelo lee primero) y Audio. El historial de sesiones sigue solo en la consola anterior, que
+sigue siendo la que sirve el núcleo por defecto. Para probar la nueva:
 
 ```bash
 .venv/bin/susurro-core --config core.toml --console-dir console-next

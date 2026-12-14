@@ -14,6 +14,17 @@ export interface ProfileEntry {
   label: string;
   language: string;
   mode: string;
+  // Length of the profile's preamble, as the core measures it.
+  chars?: number;
+}
+
+// A profile in full, as the editor gets it.
+export interface ProfileFull {
+  id: string;
+  label: string;
+  language: string;
+  mode: string;
+  context: Partial<Record<"resume" | "role" | "notes", string>>;
 }
 
 export interface SessionEntry {
@@ -51,8 +62,9 @@ export type ServerEvent =
   | { type: "state"; session: Session; stt: string; llm: string;
       lanes: Record<Lane, string>; bleed_ratio?: number; hints_auto?: boolean;
       recording?: RecordLevel }
-  | { type: "profiles"; profiles: ProfileEntry[] }
-  | { type: "profile"; profile: Record<string, unknown> }
+  | { type: "profiles"; profiles: ProfileEntry[]; budget_chars?: number }
+  | { type: "profile"; profile: ProfileFull }
+  | { type: "preamble"; chars: number; text: string }
   | { type: "sessions"; recording: boolean; sessions: SessionEntry[];
       record?: { default?: RecordLevel; from_console?: boolean } }
   | { type: "export"; session_id: string; markdown: string }

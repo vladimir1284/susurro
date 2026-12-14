@@ -40,6 +40,11 @@ class App {
   notesExported = $state(false);
   // Seconds on the session clock at the last event that carried one, and when.
   clockAt = $state<{ t: number; at: number } | null>(null);
+  // Counters the profile editor watches: a new listing is the acknowledgement
+  // of a save, a new error is its refusal, a preamble answers a preview.
+  listingSeq = $state(0);
+  errorSeq = $state(0);
+  previewsPending = $state(0);
 
   private link: Link | null = null;
 
@@ -70,6 +75,9 @@ class App {
     }
     const before = this.s;
     this.s = apply(before, event);
+    if (event.type === "profiles") this.listingSeq++;
+    if (event.type === "error") this.errorSeq++;
+    if (event.type === "preamble") this.previewsPending = Math.max(0, this.previewsPending - 1);
     if (event.type === "transcript.final" || event.type === "transcript.partial" || event.type === "note") {
       this.clockAt = { t: event.t, at: Date.now() };
     }
@@ -157,6 +165,24 @@ class App {
     const next: Record<RecordLevel, RecordLevel | null> = { audio: "transcript", transcript: "off", off: null };
     const level = next[this.s.recordLevel];
     if (level) this.send({ type: "recording.set", level });
+  }
+
+  requestProfile(id: string): void {
+    this.send({ type: "profile.request", profile_id: id });
+  }
+
+  saveProfile(id: string, draft: { label: string; language: string; mode: string; context: Record<string, string> }): void {
+    this.send({ type: "profile.save", profile_id: id, ...draft });
+  }
+
+  deleteProfile(id: string): void {
+    this.send({ type: "profile.delete", profile_id: id });
+  }
+
+  // Ask the core what a draft would prefill, exactly.
+  previewProfile(context: Record<string, string>): void {
+    this.previewsPending++;
+    this.send({ type: "profile.preview", context });
   }
 
   selectSource(lane: Lane, source: string | null): void {

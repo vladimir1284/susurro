@@ -4,6 +4,8 @@
   import Sheet from "./components/ui/Sheet.svelte";
   import AudioPanel from "./features/audio/AudioPanel.svelte";
   import Home from "./features/home/Home.svelte";
+  import ProfileEditor from "./features/profiles/ProfileEditor.svelte";
+  import ProfileList from "./features/profiles/ProfileList.svelte";
   import Live from "./features/live/Live.svelte";
   import MenuSheet from "./features/live/MenuSheet.svelte";
   import StatusSheet from "./features/live/StatusSheet.svelte";
@@ -66,8 +68,11 @@
   {#if live}
     <Live onstop={() => (confirmStop = true)} />
   {:else}
-    <Shell>
-      {#if view.route === "/audio"}
+    <Shell wide={view.route === "/profiles" && view.args.length > 0}>
+      {#if view.route === "/profiles"}
+        {#if view.args.length === 0}<ProfileList />
+        {:else}{#key view.args.join("/")}<ProfileEditor args={view.args} />{/key}{/if}
+      {:else if view.route === "/audio"}
         <h2 class="mb-3 text-body font-semibold">Audio</h2>
         <AudioPanel />
       {:else}

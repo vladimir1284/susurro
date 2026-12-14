@@ -3,6 +3,7 @@
   import ConfirmDialog from "../../components/ui/ConfirmDialog.svelte";
   import SegmentedControl from "../../components/ui/SegmentedControl.svelte";
   import { notesSpan } from "../../lib/notes-export";
+  import { estimateTokens } from "../../lib/profile-size";
   import { laneHealth, linkText } from "../../lib/state";
   import { app } from "../../lib/store.svelte";
   import { view } from "../../lib/view.svelte";
@@ -56,12 +57,19 @@
       <option value="">Choose a profile…</option>
       {#each s.profiles as profile (profile.id)}<option value={profile.id}>{profile.label}</option>{/each}
     </select>
-    {#if app.profile}
-      <p data-testid="profile-meta" class="mt-1 text-small text-muted">{app.profile.language} · {app.profile.mode}</p>
-    {:else if s.profiles.length === 0}
-      <p data-testid="profiles-empty" class="mt-1 text-small text-muted">
-        No profiles yet. Profiles are edited in the previous console for now; this one only starts sessions with them.
+    <div class="mt-1 flex items-center gap-2">
+      <p data-testid="profile-meta" class="flex-1 text-small text-muted">
+        {#if app.profile}{app.profile.language} · {app.profile.mode}{#if app.profile.chars !== undefined} · ≈ {estimateTokens(app.profile.chars).toLocaleString("en-US")} tokens (estimate){/if}{/if}
       </p>
+      <Button size="sm" variant="ghost" testid="edit" disabled={!app.profile} onclick={() => app.profile && view.go("/profiles", [app.profile.id])}>Edit</Button>
+      <Button size="sm" variant="ghost" testid="new" onclick={() => view.go("/profiles", ["new"])}>New</Button>
+    </div>
+    {#if s.profiles.length === 0 && s.connected}
+      <div data-testid="first-run" class="mt-3 rounded-card border border-line bg-surface p-3 text-small">
+        <p class="font-medium">1 · Create a profile</p>
+        <p class="text-muted">A profile tells Susurro who you are and what the call is about.</p>
+        <div class="mt-2"><Button variant="primary" testid="first-profile" onclick={() => view.go("/profiles", ["new"])}>Create a profile</Button></div>
+      </div>
     {/if}
   </section>
 
