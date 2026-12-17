@@ -7,7 +7,7 @@ export default defineConfig({
   base: "./",
   plugins: [tailwindcss(), svelte()],
   build: {
-    outDir: "../console-next",
+    outDir: "../console",
     emptyOutDir: true,
     sourcemap: false,
     target: ["es2022", "safari15"],
