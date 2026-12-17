@@ -6,6 +6,8 @@
 	<string>dev.susurro.mac-audio</string>
 	<key>CFBundleName</key>
 	<string>susurro-mac-audio</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Susurro transcribe lo que dices en la llamada.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Susurro captura el audio de la llamada para transcribirlo.</string>
 </dict>

@@ -348,6 +348,56 @@ func tap(_ description: CATapDescription, stats: Bool) -> Never {
 }
 
 // --------------------------------------------------------------------------- //
+// Permission
+// --------------------------------------------------------------------------- //
+
+// Private, but stable since macOS 10.14 and used by Chromium and LLDB for the
+// same reason. Declared in XNU's spawn_private.h.
+@_silgen_name("responsibility_spawnattrs_setdisclaim")
+func responsibility_spawnattrs_setdisclaim(
+    _ attrs: UnsafeMutablePointer<posix_spawnattr_t?>, _ disclaim: Int32
+) -> Int32
+
+let disclaimedVariable = "SUSURRO_MAC_AUDIO_DISCLAIMED"
+var child: pid_t = 0
+
+/// Run this program again as its own *responsible* process, and wait for it.
+///
+/// macOS asks for the microphone and system-audio permissions on behalf of
+/// the responsible process: the terminal app the helper was started from, or
+/// sshd. Warp has no NSAudioCaptureUsageDescription, so the request was
+/// refused without a prompt and the tap delivered exact zeros; sshd may not
+/// prompt at all (Mac mini, 2026-12-17, from the TCC log). Disclaimed, the
+/// request carries this binary's own Info.plist instead.
+///
+/// Returns only when respawning is impossible; then the caller runs as is.
+func runDisclaimed() {
+    if getenv(disclaimedVariable) != nil { return }
+    let path = Bundle.main.executablePath ?? CommandLine.arguments[0]
+    var attr: posix_spawnattr_t? = nil
+    posix_spawnattr_init(&attr)
+    defer { posix_spawnattr_destroy(&attr) }
+    if responsibility_spawnattrs_setdisclaim(&attr, 1) != 0 {
+        say("warning: cannot disclaim responsibility; permissions go to the terminal")
+        return
+    }
+    setenv(disclaimedVariable, "1", 1)
+    let argv: [UnsafeMutablePointer<CChar>?] = CommandLine.arguments.map { strdup($0) } + [nil]
+    let status = posix_spawn(&child, path, nil, &attr, argv, environ)
+    if status != 0 {
+        unsetenv(disclaimedVariable)
+        say("warning: cannot respawn (\(status)); permissions go to the terminal")
+        return
+    }
+    signal(SIGINT) { sig in kill(child, sig) }
+    signal(SIGTERM) { sig in kill(child, sig) }
+    var result: Int32 = 0
+    while waitpid(child, &result, 0) == -1 && errno == EINTR {}
+    if result & 0x7f == 0 { exit((result >> 8) & 0xff) }
+    exit(128 + (result & 0x7f))
+}
+
+// --------------------------------------------------------------------------- //
 // Command line
 // --------------------------------------------------------------------------- //
 
@@ -358,6 +408,10 @@ func usage() -> Never {
            susurro-mac-audio tap (--system | --bundle <prefix>... | --pid <pid>) [--stats]
     """)
     exit(2)
+}
+
+if let mode = CommandLine.arguments.dropFirst().first, mode == "mic" || mode == "tap" {
+    runDisclaimed()
 }
 
 var signalSources: [DispatchSourceSignal] = []

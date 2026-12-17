@@ -81,13 +81,23 @@ minuto con el paso 3. Que la otra persona hable.
 
 ## Estado (2026-12-17, Mac mini con macOS 26.3)
 
-Compila con Swift 6.2.3. Probado por SSH reproduciendo un WAV con `afplay`
-(`tap --pid <pid>` y `--system`): `list`, el tap, el dispositivo agregado, el IO, la
-parada con SIGTERM y los errores (código 3) funcionan, pero el audio llega en **ceros
-exactos**. Lo más probable es el permiso de macOS, que por SSH no puede pedirse; falta
-confirmarlo desde Terminal.app. El micrófono no se ha probado: esa máquina no tiene
-ninguna entrada.
+**Funciona.** Con un micrófono fifine conectado: el micrófono da nivel (ruido de fondo de una
+sala callada; falta probarlo con alguien hablando) y el tap del sistema capturó `jfk.wav`
+reproducido con `afplay`, que whisper-cli transcribió palabra por palabra con los tiempos
+bien. Arranca en ~0,1 s y da ~16.000 muestras por segundo.
 
-Encontrado y corregido: el IO va a la frecuencia del dispositivo de salida (44,1 kHz en los
-altavoces de la Mac mini), no a la que dice el tap (48 kHz). Convertir con la del tap daba
-~14.700 muestras por segundo, es decir, audio acelerado.
+Lo que costó:
+
+- **El permiso se pedía a nombre de la app de terminal.** macOS atribuye los permisos de
+  micrófono y de audio del sistema al proceso *responsable*, no al binario. Desde Warp se
+  rechazaba sin diálogo (Warp no declara `NSAudioCaptureUsageDescription`) y por SSH estaba
+  prohibido preguntar: de ahí los ceros exactos. Ahora el helper se relanza a sí mismo como
+  su propio responsable (`responsibility_spawnattrs_setdisclaim`, privada pero estable), y el
+  diálogo sale a nombre de `susurro-mac-audio` con los textos de su `Info.plist`. Una vez
+  concedido, funciona también por SSH.
+- **El IO va a la frecuencia del dispositivo de salida** (44,1 kHz en los altavoces de la
+  Mac mini), no a la que dice el tap (48 kHz). Convertir con la del tap daba ~14.700
+  muestras por segundo, es decir, audio acelerado.
+
+Sin comprobar: si recompilar el helper (firma ad hoc nueva) hace que macOS vuelva a pedir
+los permisos.
