@@ -79,11 +79,14 @@ JSON bidireccional. Sin tramas binarias.
 {"type":"ask.end","ask_id":"q-4","reason":"complete","tokens":27,"ttft_ms":1400}
 {"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
 {"type":"note","note_id":"n-3","text":"pedir el fichero de muestra RHI","t":734.2}
-{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational"}]}
+{"type":"notes","notes":[{"note_id":"n-3","text":"pedir el fichero de muestra RHI","t":734.2}]}
+{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","chars":3120}],"budget_chars":29536}
+{"type":"preamble","chars":3120,"text":"## BACKGROUND\n…"}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…"}}}
-{"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
+{"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
+{"type":"session","session":{"schema":4,"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","language":"en","mode":"conversational","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":[{"lane":"far","text":"Why did you leave?","t":12.4,"dur":2.1,"seq":1}],"hints":[],"questions":[],"notes":[],"user_notes":[{"note_id":"n-3","text":"ask for the RHI sample file","t":734.2}],"audio":{"lanes":["mic","far"],"rate":16000,"t0":0.0,"t1":2731.4,"bytes":174923776}}}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
-{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true}
+{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true,"recording":"audio"}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
 ```
 
@@ -149,15 +152,21 @@ Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
 {"type":"bleed.set","ratio":3}
 {"type":"hints.auto","enabled":false}
 {"type":"note.add","text":"pedir el fichero de muestra RHI"}
-{"type":"session.config","profile_id":"backend-role-acme","language":"es","mode":"conversational"}
+{"type":"notes.clear"}
+{"type":"session.config","profile_id":"backend-role-acme","language":"es","mode":"conversational","record":"audio"}
 {"type":"session.start"}
+{"type":"recording.set","level":"transcript"}
 {"type":"session.stop"}
 {"type":"profiles.request"}
 {"type":"sessions.request"}
 {"type":"session.export","session_id":"2026-11-13T14-02-11Z"}
+{"type":"session.load","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete","session_id":"2026-11-13T14-02-11Z"}
+{"type":"session.delete_audio","session_id":"2026-11-13T14-02-11Z"}
 {"type":"profile.request","profile_id":"backend-role-acme"}
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
+{"type":"profile.delete","profile_id":"backend-role-acme"}
+{"type":"profile.preview","context":{"resume":"…","role":"…","notes":"…"}}
 ```
 
 ## Dispositivos de audio
@@ -222,15 +231,33 @@ Lo que la consola selecciona se conserva entre reinicios del núcleo, por defect
 ## Sesiones grabadas
 
 **Apagado por defecto.** El argumento de este proyecto es que una conversación se queda en
-máquinas que son tuyas; escribir cada reunión a disco sin pedirlo lo socavaría. La grabación
-se activa en la configuración del núcleo, y `sessions` lleva un indicador `recording` para
-que la consola pueda decir cuándo está ocurriendo: una herramienta que graba conversaciones
-en silencio no es una en la que nadie deba confiar.
+máquinas que son tuyas; escribir cada reunión a disco sin pedirlo lo socavaría. Una sesión
+graba uno de tres niveles: `off`, `transcript` o `audio` (la transcripción y el audio de los
+dos carriles). La configuración pone el valor por defecto (`[session] record`,
+`record_audio`); `session.config` puede elegir otro para la siguiente sesión con `record`,
+salvo que `[session] record_from_console = false`, y entonces se rechaza (`bad_request`). La
+elección dura una sesión. `state` dice en `recording` qué está escribiendo la sesión en vivo
+ahora mismo, para que la consola pueda decir cuándo está ocurriendo: una herramienta que
+graba conversaciones en silencio no es una en la que nadie deba confiar. `sessions` dice el
+nivel por defecto, si la consola puede elegir (`record`) y el espacio en disco que ocupan
+las grabaciones y el que queda (`disk`); su indicador `recording` dice si la configuración
+graba por defecto.
+
+`recording.set` cambia el nivel de la sesión en vivo sin pararla. Bajarlo siempre se
+permite: si la otra parte pide no ser grabada, tiene que poder cumplirse a mitad de la
+llamada, y parar la sesión costaría la caché del prompt. Subir desde `off` empieza una
+grabación que ya contiene las líneas dichas hasta ese momento; el audio empieza en ese
+instante. El audio corre como mucho una vez por sesión, así que volver a encenderlo después
+de apagarlo se rechaza (`bad_request`). Fuera de una sesión en vivo, `recording.set` es un
+`bad_transition`.
 
 Una sesión grabada es un fichero JSON con el perfil que usó, cuándo corrió, la transcripción
 confirmada, las sugerencias con sus métricas, las preguntas con sus respuestas y las notas en
 que el asistente resumió la llamada, para poder comprobar después una respuesta contra lo
-que el modelo recibió de verdad. `session.export` renderiza Markdown a partir
+que el modelo recibió de verdad. `session.load` responde con el fichero entero como un evento `session`, que es lo que lee la
+pantalla de revisión de la consola: todos sus tiempos (`t`, `at`) están en el reloj de la sesión,
+que es también el del audio, así que una línea en `t = 734.2` está en el segundo 734,2 del audio.
+`session.export` renderiza Markdown a partir
 de él bajo demanda en lugar de guardar una segunda copia, y `session.delete` lo borra:
 borrar tiene que ser tan fácil como grabar. Una sesión vacía no se escribe, así que un
 arranque accidental no entierra las que importan.
@@ -243,6 +270,40 @@ interrumpida no tiene `ended_at`. No se escribe nada si la grabación no está a
 Una sugerencia cancelada también se graba. Después resulta útil ver qué estaba a punto de
 decir y si abandonarla fue lo correcto.
 
+### Audio
+
+Con `audio`, los dos carriles se escriben junto al fichero JSON, en
+`<session_id>.audio/mic.wav` y `far.wav`: 16 kHz, mono, 16 bits, el formato que usa
+`recordings/<call>/`, así que las herramientas de `bench/` los leen igual que una llamada
+grabada. Cada trama se escribe en su lugar del reloj de la sesión, el mismo reloj del `t` de
+cada línea, así que un segundo dentro del fichero es un segundo dentro de la sesión desde
+donde empezó el audio: el `audio.t0` de la grabación (0 salvo que el audio se encendiera a
+mitad de llamada; `audio.t1` es donde terminó). Los huecos de más de 0,1 s, como un cliente
+de captura que se reconecta, se guardan como silencio; el jitter de llegada más corto no se
+rellena, así que el fichero puede ir hasta esa cantidad por detrás del reloj. El carril mic
+se escribe tal como llegó, antes del filtro de altavoces. Son unos 230 MB por hora de
+llamada (aritmética, no una medición).
+
+Cuando el disco tiene menos espacio libre que `[session] audio_min_free_mb` (1024 por
+defecto), el audio se detiene solo, un `error` con código `history_failed` lo dice y la
+transcripción sigue. Una sesión en la que nadie habló tampoco guarda audio.
+`session.delete` borra una sesión con su audio; `session.delete_audio` borra solo el audio.
+Ninguno de los dos se permite sobre la sesión que se está grabando (`bad_transition`).
+
+El audio de una sesión grabada se sirve por HTTP en el mismo puerto:
+
+```
+GET /sessions/<session_id>/audio.wav?token=…
+```
+
+La respuesta es un único WAV estéreo compuesto al pedirlo a partir de los dos ficheros,
+canal izquierdo el carril mic, canal derecho el carril far (un carril más corto o ausente es
+silencio), así que un navegador reproduce y salta por una sesión con un solo elemento
+`<audio>`. El token se exige igual que en los endpoints WebSocket (`401` sin él). Cada
+respuesta es un `206 Partial Content` de como mucho 1 MiB, según el `Range` de la petición
+(`bytes=0-` si no trae ninguno); los navegadores piden el resto por su cuenta. Un rango
+imposible de servir es un `416`. No se sirve nada más de `[session] directory`.
+
 ## Perfiles
 
 `profiles` lleva solo etiquetas; `profile.request` trae uno completo, contexto incluido,
@@ -251,7 +312,24 @@ y el núcleo responde con un listado fresco: primero a la consola que guardó y 
 las demás, porque dos pantallas es una configuración normal y un selector obsoleto es una
 trampa.
 
-Un guardado se rechaza para el perfil con el que se construyó una sesión **en vivo**. Su
+`profile.delete` borra el fichero del perfil y se responde como un guardado, con un listado
+fresco a todas las consolas. No hay deshacer; la consola pregunta dos veces. Borrar un perfil
+que no existe es un `bad_request`.
+
+Cada entrada de `profiles` lleva `chars`, la longitud del preámbulo de ese perfil: el texto
+que se precarga en el modelo antes de la conversación. `budget_chars` es cuánto puede medir
+un perfil antes de que las llamadas largas empiecen a perder sitio: `[llm] context_tokens` × 4
+caracteres, menos la memoria de las preguntas (`memory_notes_chars` y
+`memory_literal_cap_chars`). Es **una estimación**: cuatro caracteres por token es una regla
+práctica, y el núcleo toma `context_tokens` de la configuración en vez de preguntárselo al
+servidor del modelo. No aparece si `context_tokens` no está definido (0), y vale `0` si la
+memoria de las preguntas por sí sola es mayor que el contexto.
+
+`profile.preview` recibe un `context` borrador y responde a la consola que lo pidió con
+`preamble`: el texto exacto que el perfil precargaría, construido por el mismo código que una
+sesión real y sin escribir nada. Un borrador vacío se previsualiza como cadena vacía.
+
+Un guardado o un borrado se rechaza para el perfil con el que se construyó una sesión **en vivo**. Su
 contexto ya está prefilleado en la caché del modelo, así que sobrescribirlo dejaría a la
 consola mostrando texto que el modelo nunca ha visto, sin nada que lo indique. Los demás
 perfiles se pueden editar a mitad de sesión.
@@ -280,6 +358,14 @@ el mismo reloj de las líneas de transcripción, así que la nota queda entre la
 las que se escribió. Todas las consolas la reciben como `note`. Una nota tiene como máximo
 2000 caracteres, y las vacías se rechazan. Una grabación guarda las notas en `user_notes`; la
 exportación muestra cada una donde se escribió y las vuelve a listar todas al final.
+
+Las notas sobreviven a *Stop*. El núcleo las conserva hasta el siguiente `session.start` o
+`notes.clear`, se haya grabado la sesión o no, para poder leerlas y exportarlas después. Con
+la grabación apagada viven **solo en la memoria del núcleo**: reiniciarlo las pierde. Una
+consola que se conecta sin sesión en marcha recibe las notas conservadas, si hay, en un único
+evento `notes` con la lista completa (si no hay ninguna, no recibe nada). `notes.clear` las
+olvida y se responde con un `notes` vacío a todas las consolas; con una sesión en marcha se
+rechaza con `bad_transition`, porque las notas son de esa sesión.
 
 `state` informa de lo que están haciendo realmente los dos modelos. `stt` es `loading`
 mientras se leen los pesos —la primera ejecución los descarga, lo que tarda minutos— y

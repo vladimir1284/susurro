@@ -25,6 +25,10 @@ susurro/
 │   ├── main.py
 │   └── backends/      # file.py (replay), pulse.py, pipewire.py (never executed)
 ├── console/           # static web UI, no build step; state.js is pure
+├── web/               # source of the new console (Svelte + Tailwind); see below
+├── console-next/      # its compiled output, committed
+├── tokens/            # colour tokens of the new console, and their contrast report
+├── tools/             # check_contrast.py
 ├── bench/             # M0 harness: metrics.py, report.py, run.py
 │   └── results/       # committed measurements, one file per run
 ├── tests/
@@ -82,6 +86,9 @@ exist.
 |---|---|---|
 | `[stt] backend` | `fake`, `whisper`, `whispercpp` | `fake` replays a script and needs no model. `whispercpp` talks to a whisper.cpp `whisper-server` at `[stt] base_url`, so the model can run on another machine and nothing is downloaded. |
 | `[session] record` | `false`, `true` | Off by default. When on, sessions are written to `[session] directory`. |
+| `[session] record_audio` | `false`, `true` | With `record`, also keep both lanes' audio, on the session clock (about 230 MB per hour). |
+| `[session] record_from_console` | `true`, `false` | The console may choose, per session, off / transcript / audio, and lower it mid-call. `false`: the configuration decides alone. |
+| `[session] audio_min_free_mb` | `1024` | Audio stops by itself below this much free disk; the transcript carries on. |
 | `[vad] backend` | `silero`, `energy`, `off` | `off` leaves hints manual. |
 | `[llm] backend` | `fake`, `openai` | `openai` means any OpenAI-compatible server — `llama.cpp`, Ollama, vLLM, LM Studio. |
 | `[assistant]` | absent, or `[llm]`'s keys | Typed questions and their notes. Absent, the `[llm]` model does both. Present, it starts from `[llm]` and overrides what it sets. |
@@ -181,8 +188,33 @@ rather than finding out afterwards that every hint arrived too late to read.
 
 **History** lists recorded sessions, shows a transcript as Markdown, and downloads or
 deletes one. Deleting takes two clicks: it cannot be undone, and a dialog would be heavier
-than the decision deserves. When the core is recording, a red indicator sits in the header
-for the whole session — the one thing a user must not have to go looking for.
+than the decision deserves. A session recorded with its audio lists its size and opens with
+a player. The selector next to **Start** chooses what the next session records (off,
+transcript, audio); during the call it shows what is being written and can lower it without
+stopping. While a session is being recorded, a red indicator sits in the header saying so
+("● recording" or "● recording audio") — the one thing a user must not have to go looking
+for.
+
+### The new console (in progress)
+
+A new console is being built in `web/` (Svelte 5, Tailwind 4, TypeScript), replacing the
+static one phase by phase. It is built to `console-next/`, which is **committed**, so that
+running Susurro never needs Node. Today it covers the live call (hint, transcript, notes,
+questions), Home (profile, record level, start, the notes of the last session), Profiles
+(create, edit, duplicate, delete, with the size of what the model reads first), Sessions
+(the list, and a review with the audio, a timeline, the transcript following the audio,
+notes, search and export) and Audio. The previous console stays the one the core serves by
+default. To try the new one:
+
+```bash
+.venv/bin/susurro-core --config core.toml --console-dir console-next
+```
+
+To change it: Node of the major version in `.nvmrc`, then `cd web && npm ci`, and
+`npm run dev` (a dev server that proxies the WebSocket to a core on port 8723; open
+`http://localhost:5173/?token=…`), `npm run check`, `npm test`, and `npm run build` to
+rewrite `console-next/`. CI fails if the committed build differs from what the source
+produces.
 
 ## Contributing
 

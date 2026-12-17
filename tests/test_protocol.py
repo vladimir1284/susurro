@@ -497,3 +497,133 @@ class TestNoteAdd:
     def test_the_event_carries_its_time(self) -> None:
         event = json.loads(p.note("n-1", "fix RHI", 12.5))
         assert event == {"type": "note", "note_id": "n-1", "text": "fix RHI", "t": 12.5}
+
+    def test_the_kept_notes_travel_as_one_list(self) -> None:
+        event = json.loads(p.notes([("n-1", "fix RHI", 12.5), ("n-2", "price", 40.0)]))
+        assert event == {
+            "type": "notes",
+            "notes": [
+                {"note_id": "n-1", "text": "fix RHI", "t": 12.5},
+                {"note_id": "n-2", "text": "price", "t": 40.0},
+            ],
+        }
+        assert json.loads(p.notes([])) == {"type": "notes", "notes": []}
+
+    def test_clearing_takes_no_fields(self) -> None:
+        assert p.parse_console_command('{"type":"notes.clear"}') == p.NotesClear()
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command('{"type":"notes.clear","all":true}')
+
+
+class TestRecordingLevels:
+    CONFIG = {"type": "session.config", "profile_id": "p", "language": "es",
+              "mode": "business"}
+
+    def test_session_config_leaves_it_to_the_configuration_by_default(self) -> None:
+        command = p.parse_console_command(json.dumps(self.CONFIG))
+        assert command.record is None  # type: ignore[union-attr]
+
+    @pytest.mark.parametrize("level", ["off", "transcript", "audio"])
+    def test_session_config_can_choose(self, level: str) -> None:
+        command = p.parse_console_command(json.dumps(self.CONFIG | {"record": level}))
+        assert command.record == level  # type: ignore[union-attr]
+
+    def test_session_config_rejects_an_unknown_level(self) -> None:
+        with pytest.raises(p.MalformedMessage, match="record"):
+            p.parse_console_command(json.dumps(self.CONFIG | {"record": "video"}))
+
+    def test_recording_set(self) -> None:
+        command = p.parse_console_command('{"type":"recording.set","level":"off"}')
+        assert command == p.RecordingSet(level="off")
+
+    @pytest.mark.parametrize("level", [None, True, "everything"])
+    def test_recording_set_rejects_what_is_not_a_level(self, level: object) -> None:
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command(json.dumps({"type": "recording.set", "level": level}))
+
+    def test_recording_set_rejects_unknown_fields(self) -> None:
+        with pytest.raises(p.MalformedMessage, match="unknown field"):
+            p.parse_console_command('{"type":"recording.set","level":"off","why":"x"}')
+
+    def test_session_delete_audio(self) -> None:
+        command = p.parse_console_command(
+            '{"type":"session.delete_audio","session_id":"2026-12-13T10-00-00+00-00"}'
+        )
+        assert command == p.SessionDeleteAudio(session_id="2026-12-13T10-00-00+00-00")
+
+    @pytest.mark.parametrize("session_id", ["", "..", "a/b", "a\\\\b"])
+    def test_session_delete_audio_rejects_a_path(self, session_id: str) -> None:
+        with pytest.raises(p.MalformedMessage, match="identifier"):
+            p.parse_console_command(
+                json.dumps({"type": "session.delete_audio", "session_id": session_id})
+            )
+
+    def test_state_says_what_is_being_written(self) -> None:
+        event = json.loads(p.state("live", "ready", "ready", {}, recording="audio"))
+        assert event["recording"] == "audio"
+        assert json.loads(p.state("idle", "ready", "ready", {}))["recording"] == "off"
+
+    def test_state_rejects_an_unknown_level(self) -> None:
+        with pytest.raises(p.MalformedMessage, match="record level"):
+            p.state("live", "ready", "ready", {}, recording="yes")
+
+    def test_sessions_say_the_default_and_the_disk(self) -> None:
+        event = json.loads(
+            p.sessions([], False, record_default="transcript", record_from_console=True,
+                       disk={"used_bytes": 5, "free_bytes": 9})
+        )
+        assert event["record"] == {"default": "transcript", "from_console": True}
+        assert event["disk"] == {"used_bytes": 5, "free_bytes": 9}
+
+
+class TestProfileManagementCommands:
+    def test_delete_takes_an_id(self) -> None:
+        command = p.parse_console_command('{"type":"profile.delete","profile_id":"acme"}')
+        assert command == p.ProfileDelete(profile_id="acme")
+
+    @pytest.mark.parametrize("bad", ["../x", "a/b", "..", ""])
+    def test_delete_refuses_an_id_that_could_leave_the_directory(self, bad: str) -> None:
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command(
+                json.dumps({"type": "profile.delete", "profile_id": bad})
+            )
+
+    def test_preview_takes_a_context(self) -> None:
+        command = p.parse_console_command(
+            '{"type":"profile.preview","context":{"resume":"a","notes":"b"}}'
+        )
+        assert command == p.ProfilePreview(context={"resume": "a", "notes": "b"})
+
+    def test_preview_refuses_unknown_sections_and_non_strings(self) -> None:
+        for context in ({"agenda": "x"}, {"resume": 3}):
+            with pytest.raises(p.MalformedMessage):
+                p.parse_console_command(
+                    json.dumps({"type": "profile.preview", "context": context})
+                )
+
+    def test_the_listing_may_carry_a_budget_and_sizes(self) -> None:
+        entry = {"id": "a", "label": "A", "language": "en", "mode": "technical", "chars": 40}
+        event = json.loads(p.profiles([entry], budget_chars=29536))
+        assert event["budget_chars"] == 29536
+        assert event["profiles"][0]["chars"] == 40
+        assert "budget_chars" not in json.loads(p.profiles([entry]))
+
+    def test_the_preamble_event(self) -> None:
+        assert json.loads(p.preamble("## NOTES\nx")) == {
+            "type": "preamble", "chars": 10, "text": "## NOTES\nx",
+        }
+
+class TestSessionLoad:
+    def test_it_parses(self) -> None:
+        command = p.parse_console_command('{"type":"session.load","session_id":"2026-01-02T00-00-00Z"}')
+        assert command == p.SessionLoad(session_id="2026-01-02T00-00-00Z")
+
+    def test_it_needs_an_identifier(self) -> None:
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command('{"type":"session.load","session_id":"../x"}')
+        with pytest.raises(p.MalformedMessage):
+            p.parse_console_command('{"type":"session.load"}')
+
+    def test_the_event_wraps_the_recording(self) -> None:
+        event = json.loads(p.session({"session_id": "a", "lines": []}))
+        assert event == {"type": "session", "session": {"session_id": "a", "lines": []}}

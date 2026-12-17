@@ -33,6 +33,12 @@
   </span>
   <label class="visually-hidden" for="profile">Profile</label>
   <select id="profile" aria-label="Profile"></select>
+  <select id="record" aria-label="What to record"
+          title="What this session writes to disk. Choose before Start; during the call it can be lowered at any time (and raised from off once). Audio is about 230 MB per hour.">
+    <option value="off">record: off</option>
+    <option value="transcript">record: transcript</option>
+    <option value="audio">record: audio</option>
+  </select>
   <button id="start" type="button">Start</button>
   <button id="hint-button" type="button" disabled>Hint</button>
   <button id="hints-auto" type="button" aria-pressed="true" disabled
@@ -95,6 +101,7 @@
       <a id="export-download" download>Download</a>
       <button id="export-close" type="button">Back</button>
     </div>
+    <audio id="export-audio" controls preload="none" hidden></audio>
     <pre id="export-text"></pre>
   </div>
 </section>

@@ -415,3 +415,9 @@ select:disabled { opacity: 0.4; }
 #audio-sources li { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 #audio-sources .source-name { overflow-wrap: anywhere; }
 #audio-sources .source-meta { color: var(--muted); font-size: 12px; }
+
+#export-audio {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+}

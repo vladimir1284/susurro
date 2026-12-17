@@ -17,9 +17,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
           cache: pip
@@ -36,11 +36,37 @@ jobs:
       # Not an extra, and cannot be: the package declares a hard torch
       # dependency and only the ONNX file it ships is used. The documented
       # install is this exact command, so CI runs the documented install.
+      # Pinned: the 6.3 model takes a steady 300 Hz tone for speech, and the
+      # model is a behaviour of the product, so a new one is adopted on purpose.
       - name: Install the Silero model
-        run: pip install --no-deps silero-vad
+        run: pip install --no-deps silero-vad==6.2.3
 
       - name: Lint
         run: ruff check .
+
+      # The console (web/) is built with Node and the build is committed, so that
+      # running the product needs no Node. The Node major lives in .nvmrc only.
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Console - install, check, unit tests
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm test
+
+      - name: Console - the committed build matches its source
+        working-directory: web
+        run: |
+          npm run build
+          git diff --exit-code -- ../console-next
+
+      - name: Colour tokens - contrast
+        run: python tools/check_contrast.py
 
       # Keyed on the resolved Playwright version: a cache keyed on anything
       # looser serves a browser the client refuses to drive.
@@ -50,7 +76,7 @@ jobs:
 
       - name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}

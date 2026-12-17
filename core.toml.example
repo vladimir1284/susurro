@@ -26,6 +26,19 @@ compute_type = "int8"
 # lands in one directory that is easy to find and delete.
 record = false
 directory = "sessions"
+# With record on, also keep both lanes' audio: <directory>/<session>.audio/
+# mic.wav and far.wav, 16 kHz mono on the session clock, so a second into the
+# file is a second into the transcript. About 230 MB per hour of call
+# (arithmetic: 2 lanes x 16000 samples/s x 2 bytes), not compressed.
+record_audio = false
+# Let the console choose, for one session at a time, what is recorded: off,
+# transcript, or transcript and audio (lowered mid-call without stopping, e.g.
+# when the other party asks not to be recorded). The values above are only the
+# default the console starts from. false: the configuration decides alone.
+record_from_console = true
+# Audio stops by itself, the transcript carries on, when the disk has less
+# free than this. Chosen, not measured.
+audio_min_free_mb = 1024
 
 [vad]
 # Per-lane voice activity detection. It supplies segment boundaries and, on the
@@ -66,6 +79,11 @@ backend = "openai"
 base_url = "http://127.0.0.1:8080"
 model = "local"
 temperature = 0.3
+# The context the model server was started with (llama-server -c 16384). The core
+# does not ask the server, so say it here: it is only used to warn, in the
+# console, when a profile is long enough to leave little room for the
+# conversation (4 characters per token is an estimate). 0 = not declared.
+context_tokens = 16384
 # Most characters of transcript one hint carries (about 3k tokens). A longer call
 # moves the window forward in one jump instead of outgrowing the model's context.
 # Conservative and untuned: M0 should set it. 0 sends the whole transcript.

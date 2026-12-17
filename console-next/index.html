@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<script>
+(function () {
+  try {
+    var saved = localStorage.getItem("susurro.theme");
+    var dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = saved === "light" || saved === "dark" ? saved : dark ? "dark" : "light";
+  } catch (e) { document.documentElement.dataset.theme = "dark"; }
+})();
+</script>
+<title>Susurro console</title>
+  <script type="module" crossorigin src="./assets/index-DOK-be7X.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-cCoAezmo.css">
+</head>
+<body>
+<div id="app"></div>
+</body>
+</html>

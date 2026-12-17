@@ -15,6 +15,8 @@ const MODE = params.get("mode") ?? "conversational";
 const el = {
   session: document.getElementById("session-pill"),
   profile: document.getElementById("profile"),
+  record: document.getElementById("record"),
+  exportAudio: document.getElementById("export-audio"),
   mic: document.getElementById("lane-mic"),
   far: document.getElementById("lane-far"),
   bleedDown: document.getElementById("bleed-down"),
@@ -89,6 +91,9 @@ let audioOpen = false;
 // `profile` event also answers a refresh, and popping the panel open under
 // someone mid-call would be hostile.
 let historyOpen = false;
+// What the console chose to record for the next session; null leaves it to
+// the core's configuration. Forgotten after each Start, as the core forgets it.
+let recordChoice = null;
 // Deleting a transcript is not undoable, so the first click arms the button
 // and the second does it. A dialog would be heavier; doing it on one click
 // would be worse.
@@ -114,6 +119,8 @@ function connect() {
     state = apply(state, { type: "connection", connected: true });
     // A core that restarted forgot that this console was watching.
     if (audioOpen) send({ type: "devices.open" });
+    // For the record selector's default and whether it may be changed.
+    send({ type: "sessions.request" });
     render();
   });
   socket.addEventListener("message", (event) => {
@@ -179,6 +186,7 @@ function render() {
   // profiles at all -- which is the only way to make the first one.
   el.new.disabled = !state.connected || isLive(state);
   el.start.disabled = !state.connected || isLive(state) || !selectedProfile();
+  renderRecord();
   el.stop.disabled = !state.connected || !isLive(state);
   el.hint.disabled = !state.connected || !isLive(state);
   renderHintsAuto();
@@ -440,10 +448,21 @@ function renderLatency() {
   el.latencyPill.dataset.over = String(median > LATENCY_BUDGET_MS);
 }
 
+function renderRecord() {
+  // Live, the selector shows what is being written; before Start, what will
+  // be. Its options never change, so setting the value cannot close it.
+  const live = isLive(state);
+  const value = live ? state.recordLevel : (recordChoice ?? state.recordDefault);
+  if (el.record.value !== value) el.record.value = value;
+  el.record.disabled = !state.connected || !state.recordFromConsole;
+}
+
 function renderHistory() {
-  // Shown whenever the core is recording, open panel or not. This is the one
-  // indicator the user must not have to go looking for.
-  el.recordingPill.hidden = !state.recording;
+  // Shown whenever the session is being recorded, open panel or not. This is
+  // the one indicator the user must not have to go looking for.
+  el.recordingPill.hidden = state.recordLevel === "off";
+  el.recordingPill.textContent =
+    state.recordLevel === "audio" ? "● recording audio" : "● recording";
   el.historyPanel.hidden = !historyOpen;
   if (!historyOpen) return;
 
@@ -461,11 +480,21 @@ function renderHistory() {
       "download",
       `susurro-${state.export.sessionId}.md`,
     );
+    const shown = state.sessions.find((s) => s.session_id === state.export.sessionId);
+    const audio = shown?.audio_bytes > 0;
+    el.exportAudio.hidden = !audio;
+    const src = audio
+      ? `/sessions/${encodeURIComponent(shown.session_id)}/audio.wav?token=${encodeURIComponent(TOKEN)}`
+      : "";
+    if (el.exportAudio.getAttribute("src") !== src) {
+      if (src) el.exportAudio.setAttribute("src", src);
+      else el.exportAudio.removeAttribute("src");
+    }
     return;
   }
 
   el.historyEmpty.hidden = state.sessions.length > 0;
-  el.historyEmpty.textContent = state.recording
+  el.historyEmpty.textContent = state.recording || state.recordFromConsole
     ? "Nothing recorded yet."
     : "Recording is off. Enable [session] record in the core's configuration.";
 
@@ -484,7 +513,12 @@ function sessionRow(session) {
 
   const about = document.createElement("span");
   about.className = "about";
-  about.textContent = `${session.profile_id} · ${session.lines} lines · ${session.hints} hints`;
+  const parts = [session.profile_id, `${session.lines} lines`, `${session.hints} hints`];
+  if (session.audio_bytes > 0) {
+    const mb = session.audio_bytes / 1e6;
+    parts.push(`audio ${mb.toFixed(mb < 10 ? 1 : 0)} MB`);
+  }
+  about.textContent = parts.join(" · ");
 
   const spacer = document.createElement("span");
   spacer.className = "spacer";
@@ -675,13 +709,24 @@ el.start.addEventListener("click", () => {
   // string's values instead would let the two disagree, and the core rejects
   // that rather than guessing -- correctly, but the console should not put it
   // in that position.
-  send({
+  const config = {
     type: "session.config",
     profile_id: profile.id,
     language: profile.language,
     mode: MODE || profile.mode,
-  });
+  };
+  if (recordChoice !== null && state.recordFromConsole) config.record = recordChoice;
+  send(config);
   send({ type: "session.start" });
+  recordChoice = null;
+});
+el.record.addEventListener("change", () => {
+  if (isLive(state)) {
+    // The core answers with `state`; until then the selector shows the choice.
+    send({ type: "recording.set", level: el.record.value });
+  } else {
+    recordChoice = el.record.value;
+  }
 });
 el.profile.addEventListener("change", render);
 el.stop.addEventListener("click", () => send({ type: "session.stop" }));

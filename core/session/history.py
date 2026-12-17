@@ -2,8 +2,9 @@
 
 **Off by default.** The point of this project is that a conversation stays on
 machines you own; writing every meeting to disk unasked would undercut that. A
-recording has to be switched on in configuration, it lands in one directory
-that is easy to find and delete, and the console says when it is happening.
+recording has to be switched on, in configuration or for one session from the
+console, it lands in one directory that is easy to find and delete, and the
+console says when it is happening.
 
 A recorded session is one JSON file: the profile it used, when it ran, the
 committed transcript, the hints with the metrics they came with, the questions
@@ -12,6 +13,11 @@ the call, and the notes the assistant summarized the conversation into. The note
 checked afterwards against what the model was actually given. JSON
 because it is the lossless form; Markdown is rendered from it on demand, since
 a format you can regenerate is not worth storing twice.
+
+A session recorded with its audio also has ``<session_id>.audio/`` beside its
+JSON file, holding ``mic.wav`` and ``far.wav`` on the session clock (see
+``core.session.audio``); the JSON says where on that clock the audio starts and
+ends.
 """
 
 from __future__ import annotations
@@ -19,15 +25,16 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import tempfile
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-#: 2 added ``questions`` and ``notes``; 3 added ``user_notes``. Older files
-#: still load, without what they lack.
-SCHEMA_VERSION = 3
+#: 2 added ``questions`` and ``notes``; 3 added ``user_notes``; 4 added
+#: ``audio``. Older files still load, without what they lack.
+SCHEMA_VERSION = 4
 
 
 class HistoryError(Exception):
@@ -110,6 +117,9 @@ class Recording:
     notes: list[ContextNote] = field(default_factory=list)
     user_notes: list[UserNote] = field(default_factory=list)
     ended_at: str | None = None
+    #: Where on the session clock the recorded audio starts and ends, and its
+    #: size: ``AudioSpan.to_dict()``. ``None`` when no audio was recorded.
+    audio: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -125,6 +135,7 @@ class Recording:
             "questions": [asdict(question) for question in self.questions],
             "notes": [asdict(note) for note in self.notes],
             "user_notes": [asdict(note) for note in self.user_notes],
+            "audio": self.audio,
         }
 
     @classmethod
@@ -144,6 +155,7 @@ class Recording:
                 questions=[Question(**q) for q in raw.get("questions", [])],
                 notes=[ContextNote(**note) for note in raw.get("notes", [])],
                 user_notes=[UserNote(**note) for note in raw.get("user_notes", [])],
+                audio=raw.get("audio"),
             )
         except (KeyError, TypeError) as exc:
             raise HistoryError(f"{source}: not a readable recording: {exc}") from exc
@@ -247,14 +259,45 @@ def render_markdown(recording: Recording) -> str:
 
 
 class HistoryStore:
-    """Recorded sessions on disk, newest first."""
+    """Recorded sessions on disk, newest first.
 
-    def __init__(self, directory: Path | str, enabled: bool = False) -> None:
+    ``enabled`` and ``audio`` are what a session records unless the console
+    says otherwise: the transcript, and its audio too. ``from_console`` lets
+    the console choose per session; with it off, the configuration decides
+    alone and nothing can be recorded unless ``enabled`` is set.
+    """
+
+    def __init__(
+        self,
+        directory: Path | str,
+        enabled: bool = False,
+        *,
+        audio: bool = False,
+        from_console: bool = False,
+    ) -> None:
         self.directory = Path(directory)
         self.enabled = enabled
+        self.audio = audio
+        self.from_console = from_console
+
+    @property
+    def writable(self) -> bool:
+        """Whether any session may be recorded here at all."""
+        return self.enabled or self.from_console
+
+    @property
+    def default_level(self) -> str:
+        """``off``, ``transcript`` or ``audio``: a session's level unless chosen."""
+        if not self.enabled:
+            return "off"
+        return "audio" if self.audio else "transcript"
+
+    def audio_dir(self, session_id: str) -> Path:
+        self._check_id(session_id)
+        return self.directory / f"{session_id}.audio"
 
     def save(self, recording: Recording) -> Path:
-        if not self.enabled:
+        if not self.writable:
             raise HistoryError("recording is disabled")
         self._check_id(recording.session_id)
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -309,18 +352,43 @@ class HistoryStore:
                     "hints": len(recording.hints),
                     "questions": len(recording.questions),
                     "user_notes": len(recording.user_notes),
+                    "duration_s": round(duration(recording), 1),
+                    "audio_bytes": _size(self.audio_dir(recording.session_id)),
                 }
             )
         return sorted(summaries, key=lambda item: item["started_at"], reverse=True)
 
     def delete(self, session_id: str) -> None:
-        """Remove a recording. Deleting has to be as easy as recording."""
+        """Remove a recording, audio included. Deleting has to be as easy as
+        recording."""
         self._check_id(session_id)
         path = self.directory / f"{session_id}.json"
-        try:
+        audio = self.audio_dir(session_id)
+        if not path.exists() and not audio.exists():
+            raise HistoryError(f"no session {session_id!r}")
+        with contextlib.suppress(FileNotFoundError):
             path.unlink()
-        except FileNotFoundError as exc:
-            raise HistoryError(f"no session {session_id!r}") from exc
+        shutil.rmtree(audio, ignore_errors=True)
+
+    def delete_audio(self, session_id: str) -> None:
+        """Remove a session's audio and keep its transcript."""
+        recording = self.load(session_id)
+        audio = self.audio_dir(session_id)
+        if recording.audio is None and not audio.exists():
+            raise HistoryError(f"session {session_id!r} has no audio")
+        shutil.rmtree(audio, ignore_errors=True)
+        recording.audio = None
+        self.save(recording)
+
+    def disk(self) -> dict[str, int]:
+        """Bytes the recordings take, and bytes free on their disk."""
+        used = _size(self.directory)
+        probe = self.directory if self.directory.is_dir() else self.directory.parent
+        try:
+            free = shutil.disk_usage(probe).free
+        except OSError:
+            free = 0
+        return {"used_bytes": used, "free_bytes": free}
 
     @staticmethod
     def _check_id(session_id: str) -> None:
@@ -330,3 +398,20 @@ class HistoryStore:
             or session_id in {"", ".", ".."}
         ):
             raise HistoryError(f"invalid session id {session_id!r}")
+
+
+def duration(recording: Recording) -> float:
+    """Seconds the session covers: to its last line, or the end of its audio."""
+    end = max((line.t + line.dur for line in recording.lines), default=0.0)
+    if recording.audio:
+        end = max(end, float(recording.audio.get("t1", 0.0)))
+    return end
+
+
+def _size(path: Path) -> int:
+    """Bytes under ``path``, 0 if it does not exist."""
+    if path.is_file():
+        return path.stat().st_size
+    if not path.is_dir():
+        return 0
+    return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())

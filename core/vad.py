@@ -158,7 +158,7 @@ class SileroDetector(_Windowed):
 
     The `silero-vad` package declares a hard dependency on torch, which is a
     large thing to install for a 2 MB model. The wheel ships the ONNX file, so
-    this loads that file and runs it: ``pip install --no-deps silero-vad`` plus
+    this loads that file and runs it: ``pip install --no-deps silero-vad==6.2.3`` plus
     ``onnxruntime`` is the whole requirement.
 
     The model is stateful in two ways. ``state`` is the recurrent state, and the
@@ -206,7 +206,7 @@ def _load_silero(model_path: str | None):
         spec = importlib.util.find_spec("silero_vad")
         if spec is None or spec.origin is None:
             raise FileNotFoundError(
-                "silero-vad is not installed. `pip install --no-deps silero-vad "
+                "silero-vad is not installed. `pip install --no-deps silero-vad==6.2.3 "
                 "onnxruntime` — --no-deps because the package declares torch, "
                 "which this does not use."
             )

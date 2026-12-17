@@ -126,6 +126,15 @@ class TestConfiguration:
         assert settings["port"] == 9999
         assert settings["host"] == "10.0.0.1"
 
+    def test_the_console_directory_can_be_chosen(self, tmp_path: Path) -> None:
+        # The new console is built to console-next/ and tried through this
+        # before it replaces the bundled one.
+        from core.server import CONSOLE_ROOT
+
+        assert resolve(build_parser().parse_args([]), {})["console"] == CONSOLE_ROOT
+        args = build_parser().parse_args(["--console-dir", str(tmp_path)])
+        assert resolve(args, {})["console"] == tmp_path
+
     def test_defaults_are_loopback(self) -> None:
         settings = resolve(build_parser().parse_args([]), {})
         assert settings["host"] == "127.0.0.1"

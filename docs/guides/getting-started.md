@@ -43,7 +43,7 @@ whole system apart from the two expensive pieces.
 
 ```bash
 .venv/bin/pip install -e ".[core,whisper,openai,vad]"
-.venv/bin/pip install --no-deps silero-vad
+.venv/bin/pip install --no-deps silero-vad==6.2.3
 ```
 
 The last line is separate on purpose. `silero-vad` declares a dependency on torch, and
@@ -93,7 +93,8 @@ Set `[stt] language` to the language you will actually be speaking. A session is
 language from start to finish — see [Audio pipeline](../architecture/audio.md#one-language-per-session).
 
 Leave `[session] record = false` unless you want transcripts written to disk. It is off by
-default deliberately.
+default deliberately. You can still record one session at a time from the console: the
+selector next to **Start** chooses off, the transcript, or the transcript and its audio.
 
 Then check that everything it names is there, and start it:
 

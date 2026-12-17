@@ -77,11 +77,14 @@ Bidirectional JSON. No binary frames.
 {"type":"ask.end","ask_id":"q-4","reason":"complete","tokens":27,"ttft_ms":1400}
 {"type":"context","notes":6,"literal_lines":41,"compacting":false,"omitted":false}
 {"type":"note","note_id":"n-3","text":"ask for the RHI sample file","t":734.2}
-{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational"}]}
+{"type":"notes","notes":[{"note_id":"n-3","text":"ask for the RHI sample file","t":734.2}]}
+{"type":"profiles","profiles":[{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","chars":3120}],"budget_chars":29536}
+{"type":"preamble","chars":3120,"text":"## BACKGROUND\n…"}
 {"type":"profile","profile":{"id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…"}}}
-{"type":"sessions","recording":false,"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11}]}
+{"type":"sessions","recording":false,"record":{"default":"off","from_console":true},"disk":{"used_bytes":174923776,"free_bytes":81234567168},"sessions":[{"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":84,"hints":11,"duration_s":2731.4,"audio_bytes":174923776}]}
+{"type":"session","session":{"schema":4,"session_id":"2026-11-13T14-02-11Z","profile_id":"backend-role-acme","language":"en","mode":"conversational","started_at":"2026-11-13T14:02:11+00:00","ended_at":"2026-11-13T14:48:02+00:00","lines":[{"lane":"far","text":"Why did you leave?","t":12.4,"dur":2.1,"seq":1}],"hints":[],"questions":[],"notes":[],"user_notes":[{"note_id":"n-3","text":"ask for the RHI sample file","t":734.2}],"audio":{"lanes":["mic","far"],"rate":16000,"t0":0.0,"t1":2731.4,"bytes":174923776}}}
 {"type":"export","session_id":"2026-11-13T14-02-11Z","markdown":"# Session …"}
-{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true}
+{"type":"state","session":"live","stt":"ready","llm":"ready","lanes":{"mic":"up","far":"up"},"bleed_ratio":2.0,"hints_auto":true,"recording":"audio"}
 {"type":"error","code":"lane_busy","detail":"lane 'mic' is already connected"}
 ```
 
@@ -145,15 +148,21 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"bleed.set","ratio":3}
 {"type":"hints.auto","enabled":false}
 {"type":"note.add","text":"ask for the RHI sample file"}
-{"type":"session.config","profile_id":"backend-role-acme","language":"en","mode":"conversational"}
+{"type":"notes.clear"}
+{"type":"session.config","profile_id":"backend-role-acme","language":"en","mode":"conversational","record":"audio"}
 {"type":"session.start"}
+{"type":"recording.set","level":"transcript"}
 {"type":"session.stop"}
 {"type":"profiles.request"}
 {"type":"sessions.request"}
 {"type":"session.export","session_id":"2026-11-13T14-02-11Z"}
+{"type":"session.load","session_id":"2026-11-13T14-02-11Z"}
 {"type":"session.delete","session_id":"2026-11-13T14-02-11Z"}
+{"type":"session.delete_audio","session_id":"2026-11-13T14-02-11Z"}
 {"type":"profile.request","profile_id":"backend-role-acme"}
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
+{"type":"profile.delete","profile_id":"backend-role-acme"}
+{"type":"profile.preview","context":{"resume":"…","role":"…","notes":"…"}}
 ```
 
 ## Audio devices
@@ -213,16 +222,31 @@ A `mic` or `far` named in `[capture]` wins over it.
 ## Recorded sessions
 
 **Off by default.** This project's argument is that a conversation stays on machines you
-own; writing every meeting to disk unasked would undercut it. Recording is switched on in
-the core's configuration, and `sessions` carries a `recording` flag so the console can say
-when it is happening — a tool that quietly records conversations is not one anybody should
-trust.
+own; writing every meeting to disk unasked would undercut it. A session records one of
+three levels: `off`, `transcript`, or `audio` (the transcript and both lanes' audio). The
+configuration sets the default (`[session] record`, `record_audio`); `session.config` may
+choose another for the next session with `record`, unless `[session] record_from_console =
+false`, in which case it is refused (`bad_request`). The choice lasts one session. `state`
+says what the live session is writing right now, in `recording`, so the console can say when
+it is happening — a tool that quietly records conversations is not one anybody should
+trust. `sessions` says the default level, whether the console may choose (`record`), and
+the disk space the recordings use and have left (`disk`); its `recording` flag says whether
+the configuration records by default.
+
+`recording.set` changes the level of the live session without stopping it. Lowering is
+always allowed: if the other party asks not to be recorded, that has to be possible
+mid-call, and stopping the session would cost the prompt cache. Raising from `off` starts a
+recording that already holds the lines spoken so far; audio starts at that moment. Audio
+runs at most once per session, so turning it on again after turning it off is refused
+(`bad_request`). Outside a live session `recording.set` is a `bad_transition`.
 
 A recorded session is one JSON file holding the profile it used, when it ran, the committed
 transcript, the hints with their metrics, the questions with their answers, and the notes
 the assistant summarized the call into, so an answer can be checked afterwards against what
-the model was actually given. `session.export` renders Markdown from it on
-demand rather than storing a second copy, and `session.delete` removes it: deleting has to
+the model was actually given. `session.load` answers with the whole file as a `session` event, which is what the console's
+review screen reads: every time in it (`t`, `at`) is on the session clock, which is also the
+audio's, so a line at `t = 734.2` is at 734.2 s in the audio. `session.export` renders Markdown
+from it on demand rather than storing a second copy, and `session.delete` removes it: deleting has to
 be as easy as recording. An empty session is not written at all, so an accidental start
 does not bury the ones that matter.
 
@@ -234,6 +258,38 @@ Nothing is written at all unless recording is on.
 A cancelled hint is recorded too. Afterwards it is useful to see what the thing was about
 to say and whether abandoning it was right.
 
+### Audio
+
+With `audio`, both lanes are written beside the JSON file, in `<session_id>.audio/mic.wav`
+and `far.wav`: 16 kHz, mono, 16-bit, the format `recordings/<call>/` uses, so the tools in
+`bench/` read them as they read a recorded call. Each frame is written at its place on the
+session clock, the clock every line's `t` is on, so a second into the file is a second into
+the session from where the audio started: the recording's `audio.t0` (0 unless audio was
+turned on mid-call; `audio.t1` is where it ended). Gaps longer than 0.1 s, such as a capture
+client reconnecting, are kept as silence; shorter arrival jitter is not padded, so the file
+may trail the clock by up to that much. The mic lane is written as it arrived, before the
+loudspeaker filter. That is about 230 MB per hour of call (arithmetic, not a measurement).
+
+When the disk has less free space than `[session] audio_min_free_mb` (1024 by default), the
+audio stops by itself, an `error` with code `history_failed` says so, and the transcript
+carries on. A session in which nobody spoke keeps no audio either. `session.delete` removes
+a session with its audio; `session.delete_audio` removes only the audio. Neither is allowed
+on the session being recorded (`bad_transition`).
+
+A recorded session's audio is served over plain HTTP on the same port:
+
+```
+GET /sessions/<session_id>/audio.wav?token=…
+```
+
+The answer is one stereo WAV composed on request from the two files, left channel the mic
+lane, right channel the far lane (a lane that is shorter or missing is silence), so a
+browser plays and seeks a session through one `<audio>` element. The token is required as
+on the WebSocket endpoints (`401` without it). Every answer is a `206 Partial Content` of
+at most 1 MiB, following the request's `Range` (`bytes=0-` when it has none); browsers ask
+for the rest by themselves. A range that cannot be satisfied is a `416`. Nothing else
+under `[session] directory` is served.
+
 ## Profiles
 
 `profiles` carries labels only; `profile.request` fetches one in full, context included,
@@ -241,7 +297,23 @@ for the editor. `profile.save` writes it, creating the profile if the id is new,
 core answers with a fresh listing — to the saving console first, then to every other one,
 since two screens is a normal setup and a stale picker is a trap.
 
-A save is refused for the profile a **live** session was built from. Its context is
+`profile.delete` removes the profile's file and is answered like a save, with a fresh
+listing to every console. There is no undo; the console asks twice. Deleting a profile that
+does not exist is a `bad_request`.
+
+Each entry of `profiles` carries `chars`, the length of that profile's preamble: the text
+prefilled into the model before the conversation. `budget_chars` is how long a profile can
+be before long calls start to lose room: `[llm] context_tokens` × 4 characters, less the
+question memory (`memory_notes_chars` and `memory_literal_cap_chars`). It is **an estimate**:
+four characters per token is a rule of thumb, and the core takes `context_tokens` from the
+configuration rather than asking the model server. It is absent when `context_tokens` is not
+set (0), and `0` when the question memory alone is larger than the context.
+
+`profile.preview` takes a draft `context` and answers the requesting console with
+`preamble`: the exact text the profile would prefill, built by the same code as a real
+session and without writing anything. An empty draft previews as an empty string.
+
+A save or a delete is refused for the profile a **live** session was built from. Its context is
 already prefilled into the model's cache, so saving over it would leave the console
 showing text the model has never seen, with nothing to indicate it. Other profiles can be
 edited mid-session.
@@ -268,6 +340,14 @@ transcript lines carry, so a note sorts among the lines it was written next to. 
 is sent it as `note`. A note is at most 2000 characters, and blank ones are refused. A
 recording keeps notes in `user_notes`; the export shows each one where it was typed and lists
 them all again at the end.
+
+Notes outlive *Stop*. The core keeps them until the next `session.start` or `notes.clear`,
+whether or not the session was recorded, so they can still be read and exported afterwards.
+With recording off they live **only in the core's memory**: restarting the core loses them.
+A console that connects while no session is live is sent the kept notes, if there are any, as
+one `notes` event with the whole list (a console that has none is sent nothing).
+`notes.clear` forgets them and is answered with an empty `notes` to every console; during a
+live session it is refused with `bad_transition`, since the notes belong to that session.
 
 `state` reports what the two models are actually doing. `stt` is `loading` while weights
 are being read — a first run downloads them, which takes minutes — and `ready` afterwards.

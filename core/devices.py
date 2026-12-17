@@ -136,6 +136,10 @@ class Inventory:
     #: Sink name -> applications playing through it, as the audio server names
     #: them.
     playing: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Process id -> the source its recording stream is attached to *now*.
+    #: Not part of equality: streams come and go without the device list
+    #: changing, and only the device list is republished.
+    captures: dict[int, str] = field(default_factory=dict, compare=False)
 
     def get(self, name: str) -> Source | None:
         return next((s for s in self.sources if s.name == name), None)
@@ -173,6 +177,7 @@ def parse_inventory(
     sinks: list[dict[str, Any]],
     sink_inputs: list[dict[str, Any]],
     info: dict[str, Any],
+    source_outputs: list[dict[str, Any]] | None = None,
 ) -> Inventory:
     """Build an inventory from ``pactl -f json`` output.
 
@@ -220,11 +225,21 @@ def parse_inventory(
         if app and app not in playing.setdefault(sink, []):
             playing[sink].append(app)
 
+    index_to_source = {raw.get("index"): raw.get("name") or "" for raw in sources}
+    captures: dict[int, str] = {}
+    for stream in source_outputs or ():
+        source = index_to_source.get(stream.get("source"))
+        pid = (stream.get("properties") or {}).get("application.process.id")
+        if source and pid:
+            with contextlib.suppress(TypeError, ValueError):
+                captures[int(pid)] = source
+
     return Inventory(
         sources=tuple(parsed),
         default_source=info.get("default_source_name") or None,
         default_sink=info.get("default_sink_name") or None,
         playing={sink: tuple(apps) for sink, apps in playing.items()},
+        captures=captures,
     )
 
 
@@ -249,6 +264,7 @@ def read_inventory() -> Inventory:
         _pactl_json("list", "sinks") or [],
         _pactl_json("list", "sink-inputs") or [],
         _pactl_json("info") or {},
+        _pactl_json("list", "source-outputs") or [],
     )
 
 
@@ -493,6 +509,10 @@ class _Reader:
     task: asyncio.Task[None] | None = None
     status: LaneStatus = "ok"
     stopped: bool = False
+    #: What is open right now, so the stream can be checked and closed.
+    source: FrameSource | None = None
+    #: Set to cut a retry wait short: the device came back.
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass
@@ -801,12 +821,15 @@ class DeviceManager:
             delivered = 0
             try:
                 source = self.open_source(reader.name)
+                reader.source = source
                 await read_source(source, deliver)
                 problem = "ended"
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - every failure is retried
                 problem = f"failed: {exc}"
+            finally:
+                reader.source = None
             first = reader.status == "ok"
             reader.status = "retrying"
             (log.warning if reader.lanes else log.info)(
@@ -814,7 +837,13 @@ class DeviceManager:
             )
             if first:
                 await self.publish(self.devices_event())
-            await asyncio.sleep(delay)
+            reader.wake.clear()
+            # asyncio.wait, not wait_for, for the reason given in read_source.
+            waiter = asyncio.ensure_future(reader.wake.wait())
+            try:
+                await asyncio.wait({waiter}, timeout=delay)
+            finally:
+                waiter.cancel()
             delay = min(delay * 2, REOPEN_MAX_S)
 
     def _ensure_ticker(self) -> None:
@@ -842,7 +871,11 @@ class DeviceManager:
             since_inventory += self.levels_interval_s
             if since_inventory >= self.inventory_interval_s:
                 since_inventory = 0.0
-                if self._watchers or AUTO in self.selected.values():
+                if (
+                    self._watchers
+                    or AUTO in self.selected.values()
+                    or any(r.lanes for r in self._readers.values())
+                ):
                     await self._reinventory()
 
     async def _reinventory(self) -> None:
@@ -861,8 +894,33 @@ class DeviceManager:
                     changed = True
             if self._watchers:
                 await self._sync_metering()
+            self._check_streams()
         if changed:
             await self.publish(self.devices_event())
+
+    def _check_streams(self) -> None:
+        """Reopen streams the audio server moved; wake retries whose device is back.
+
+        Unplugging a device does not end ``parec``: PulseAudio moves its stream
+        to the fallback source and keeps it running, and does not move it back
+        when the device returns (2026-12-02: the fifine was replugged mid-call
+        and the mic lane went on recording the CSCTEK input). So the stream's
+        actual source is read back by process id, and a stream found anywhere
+        but on its own source is closed; the reader's loop reopens it on the
+        right one, or keeps retrying until that one returns.
+        """
+        present = {s.name for s in self.inventory.sources}
+        for reader in self._readers.values():
+            pid = getattr(reader.source, "pid", None)
+            actual = self.inventory.captures.get(pid) if pid is not None else None
+            if reader.source is not None and actual is not None and actual != reader.name:
+                (log.warning if reader.lanes else log.info)(
+                    "source %s: the audio server moved its stream to %s; reopening",
+                    reader.name, actual,
+                )
+                reader.source.close()
+            elif reader.status == "retrying" and reader.name in present:
+                reader.wake.set()
 
     async def _probe_step(self) -> None:
         """Record one window of every input; at the deadline, pick one."""

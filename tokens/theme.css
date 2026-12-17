@@ -1,0 +1,85 @@
+/* Susurro console: Tailwind v4 entry stylesheet.
+ *
+ * Drop-in for web/src/app.css. Colors live in tokens/tokens.json and are emitted to
+ * theme-vars.css by tools/check_contrast.py (which also validates contrast). Components
+ * use ONLY the semantic utilities below (bg-surface, text-fg, border-line, ...), so a
+ * theme switch is a change of CSS variables and needs no `dark:` variants for colors.
+ */
+@import "tailwindcss";
+@import "./theme-vars.css";
+
+/* Manual override beats the OS: <html data-theme="light|dark"> is set before first paint
+ * by an inline script in index.html (see spec/03-design-system.md#theme-switching). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+
+/* `inline` makes utilities reference the variables at use time, which is what lets one
+ * class name resolve differently per theme. */
+@theme inline {
+  --color-canvas: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--fg-muted);
+  --color-scrim: var(--scrim);
+
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-solid: var(--accent-solid);
+  --color-accent-on-solid: var(--accent-on-solid);
+
+  --color-them: var(--them);
+  --color-them-soft: var(--them-soft);
+  --color-you: var(--you);
+  --color-you-soft: var(--you-soft);
+
+  --color-hint: var(--hint);
+  --color-hint-soft: var(--hint-soft);
+  --color-hint-solid: var(--hint-solid);
+  --color-hint-on-solid: var(--hint-on-solid);
+
+  --color-ask: var(--ask);
+  --color-ask-soft: var(--ask-soft);
+  --color-note: var(--note);
+  --color-note-soft: var(--note-soft);
+
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-solid: var(--danger-solid);
+  --color-danger-on-solid: var(--danger-on-solid);
+
+  /* No webfonts: the core runs on a LAN and the project's argument is that nothing
+   * leaves it, so no CDN either. System stacks only. */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Type scale (rem; root is 16px). `glance` is the hint's size (not named `hint`: `text-hint` is already the amber color utility). */
+  --text-meta: 0.75rem;      /* 12px: pills, timestamps, meta lines */
+  --text-small: 0.875rem;    /* 14px */
+  --text-body: 1rem;         /* 16px: never lower for inputs (iOS zooms the page below 16px) */
+  --text-lead: 1.0625rem;    /* 17px: transcript on desktop */
+  --text-glance: 1.25rem;    /* 20px: the hint, read at a glance */
+  --text-glance-lg: 1.5rem;  /* 24px: the hint on a wide screen */
+
+  --radius-control: 0.625rem;  /* 10px buttons, inputs */
+  --radius-card: 0.875rem;     /* 14px cards, sheets */
+  --radius-pill: 999px;
+
+  --spacing-target: 2.75rem;   /* 44px minimum touch target: min-h-target */
+}
+
+@layer base {
+  html { font-family: var(--font-sans); background: var(--color-canvas); color: var(--color-fg); }
+  body { margin: 0; min-height: 100dvh; font-size: var(--text-body); line-height: 1.45; }
+  /* One focus style everywhere. */
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+}

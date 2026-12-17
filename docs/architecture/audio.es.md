@@ -118,7 +118,7 @@ instalar por un modelo de 2 MB, en una máquina ya justa de memoria. Su wheel tr
 fichero ONNX, así que Susurro carga ese directamente con `onnxruntime`:
 
 ```bash
-pip install --no-deps silero-vad onnxruntime
+pip install --no-deps silero-vad==6.2.3 onnxruntime
 ```
 
 Hay un umbral de energía disponible como `backend = "energy"` para instalaciones sin el

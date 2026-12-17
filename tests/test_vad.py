@@ -48,11 +48,11 @@ def silero_available() -> bool:
 
 #: Silero cannot be a normal dependency: its package declares torch and only
 #: the ONNX file it ships is used. A contributor who skipped the documented
-#: `pip install --no-deps silero-vad` should be told that, not handed six
+#: `pip install --no-deps silero-vad==6.2.3` should be told that, not handed six
 #: failures.
 needs_silero = pytest.mark.skipif(
     not silero_available(),
-    reason="run `pip install --no-deps silero-vad onnxruntime` to exercise Silero",
+    reason="run `pip install --no-deps silero-vad==6.2.3 onnxruntime` to exercise Silero",
 )
 
 

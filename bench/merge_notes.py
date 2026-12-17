@@ -7,8 +7,13 @@ whenever the recorder did. The offset between the two is found by matching the
 live transcript's lines against the offline ones, so nobody has to note when
 they pressed Start.
 
+A session recorded with its audio by the core (``[session] record_audio``, or
+*audio* chosen in the console) needs no matching: its audio is on the session
+clock already, starting at ``audio.t0``, and that is the offset used.
+
 Notes from a plain text file can be added too (``--notes-file``): one per line,
-optionally starting with ``m:ss`` or ``h:mm:ss`` on the session clock.
+optionally starting with ``m:ss`` or ``h:mm:ss`` on the session clock, bare or
+as the console exports them (``- [m:ss] text``).
 
 The output is one Markdown timeline, notes marked where they were typed, then
 the notes again as a list: the input to the review that turns a call into a
@@ -34,7 +39,7 @@ MIN_WORDS = 5
 #: How alike two lines must be to count as the same utterance.
 MIN_RATIO = 0.75
 
-_STAMP = re.compile(r"^\s*(?:(\d+):)?(\d{1,2}):(\d{2})\s+(.*)$")
+_STAMP = re.compile(r"^\s*(?:-\s*)?\[?(?:(\d+):)?(\d{1,2}):(\d{2})\]?\s+(.*)$")
 
 
 def normalize(text: str) -> str:
@@ -68,11 +73,23 @@ def estimate_offset(live: list[dict], offline: list[dict]) -> tuple[float, int]:
     return statistics.median(deltas), len(deltas)
 
 
+def recorded_offset(recording) -> float | None:
+    """The offset for audio the core recorded itself, ``None`` for any other.
+
+    The core writes a session's audio on the session clock, from ``t0``: audio
+    time = session time - t0.
+    """
+    if not recording.audio:
+        return None
+    return -float(recording.audio.get("t0", 0.0))
+
+
 def notes_from_file(path: Path) -> list[UserNote]:
     """Notes typed outside the console. Unstamped ones get t = -1: listed, not placed."""
     notes = []
     for n, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if not raw.strip():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            # Blank, or a Markdown heading such as the console export's title.
             continue
         match = _STAMP.match(raw)
         if match:
@@ -111,6 +128,11 @@ def main() -> None:
     ap.add_argument("offline", type=Path, help="transcript_offline.jsonl of the same call")
     ap.add_argument("--notes-file", type=Path, help="extra notes, one per line")
     ap.add_argument("--offset", type=float, help="audio time minus session time, in seconds")
+    ap.add_argument(
+        "--match", action="store_true",
+        help="find the offset by matching lines even if the core recorded the audio "
+        "(for an offline transcript of audio recorded some other way)",
+    )
     ap.add_argument("--out", type=Path, help="default: next to the offline transcript")
     args = ap.parse_args()
 
@@ -121,12 +143,16 @@ def main() -> None:
         notes += notes_from_file(args.notes_file)
     notes.sort(key=lambda note: (note.t < 0, note.t))
 
-    if args.offset is None:
+    recorded = None if args.match else recorded_offset(recording)
+    if args.offset is not None:
+        offset = args.offset
+    elif recorded is not None:
+        offset = recorded
+        print(f"offset {offset:+.1f} s: the session's own audio", file=sys.stderr)
+    else:
         live = [{"lane": line.lane, "text": line.text, "t": line.t} for line in recording.lines]
         offset, matched = estimate_offset(live, offline)
         print(f"offset {offset:+.1f} s from {matched} matched lines", file=sys.stderr)
-    else:
-        offset = args.offset
 
     out_path = args.out or args.offline.with_name("review.md")
     out_path.write_text(

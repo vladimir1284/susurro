@@ -183,12 +183,21 @@ def build_history(config: dict[str, Any]) -> HistoryStore:
 
     The project's argument is that a conversation stays on machines you own.
     Writing every meeting to disk by default would undercut it, so this
-    defaults to disabled and the console shows when it is not.
+    defaults to disabled and the console shows when it is not. The console
+    may choose per session (off, transcript, or transcript and audio) unless
+    ``record_from_console`` is false; nothing it chooses outlives the session.
     """
     return HistoryStore(
         directory=Path(config.get("directory", "sessions")),
         enabled=bool(config.get("record", False)),
+        audio=bool(config.get("record_audio", False)),
+        from_console=bool(config.get("record_from_console", True)),
     )
+
+
+def audio_min_free_bytes(config: dict[str, Any]) -> int:
+    """``[session] audio_min_free_mb`` in bytes: audio stops below it."""
+    return max(0, int(config.get("audio_min_free_mb", 1024))) * 1_000_000
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -201,6 +210,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, help=f"port (default: {DEFAULT_PORT})")
     parser.add_argument("--token", help="shared token; generated if absent")
     parser.add_argument("--profiles", type=Path, help="directory of profile JSON files")
+    parser.add_argument(
+        "--console-dir",
+        type=Path,
+        help="serve this directory as the console instead of the bundled one "
+        "(for trying the new console, built to console-next/, before it replaces "
+        "the bundled one)",
+    )
     parser.add_argument(
         "--allow-public-bind",
         action="store_true",
@@ -223,6 +239,7 @@ def resolve(args: argparse.Namespace, config: dict[str, Any]) -> dict[str, Any]:
         "port": args.port or server.get("port", DEFAULT_PORT),
         "token": args.token or server.get("token", ""),
         "profiles": args.profiles or Path(server.get("profiles", DEFAULT_PROFILES)),
+        "console": args.console_dir or CONSOLE_ROOT,
     }
 
 
@@ -267,7 +284,9 @@ def main(argv: list[str] | None = None) -> int:
         detectors=build_detectors(config.get("vad", {})),
         bleed=build_bleed(config.get("vad", {})),
         history=build_history(config.get("session", {})),
+        audio_min_free_bytes=audio_min_free_bytes(config.get("session", {})),
         memory=build_memory(config.get("llm", {})),
+        context_tokens=int(config.get("llm", {}).get("context_tokens", 0)),
         transcript_budget_chars=int(
             config.get("llm", {}).get("transcript_budget_chars", 12000)
         ),
@@ -286,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"console: {url}", flush=True)
     print(f"profiles: {settings['profiles']} {core.profiles.list_ids()}", flush=True)
     try:
-        asyncio.run(run(core, settings["host"], settings["port"], CONSOLE_ROOT))
+        asyncio.run(run(core, settings["host"], settings["port"], settings["console"]))
     except KeyboardInterrupt:
         return 130
     return 0

@@ -31,12 +31,16 @@ Language = Literal["en", "es"]
 Mode = Literal["conversational", "technical", "business"]
 HintTrigger = Literal["manual", "speculative"]
 HintEndReason = Literal["complete", "cancelled", "error"]
+RecordLevel = Literal["off", "transcript", "audio"]
 
 LANES: Final[frozenset[str]] = frozenset({"mic", "far"})
 LANGUAGES: Final[frozenset[str]] = frozenset({"en", "es"})
 MODES: Final[frozenset[str]] = frozenset({"conversational", "technical", "business"})
 HINT_TRIGGERS: Final[frozenset[str]] = frozenset({"manual", "speculative"})
 HINT_END_REASONS: Final[frozenset[str]] = frozenset({"complete", "cancelled", "error"})
+#: What a session writes to disk: nothing, its transcript, or its transcript
+#: and its audio. Ordered: each level includes the one before it.
+RECORD_LEVELS: Final[tuple[str, ...]] = ("off", "transcript", "audio")
 
 #: Longest question the console may type. A question is read by a person
 #: sitting in a meeting; past this it is a paste, and a paste of that size would
@@ -365,6 +369,22 @@ def note(note_id: str, text: str, t: float) -> str:
     return json.dumps({"type": "note", "note_id": note_id, "text": text, "t": t})
 
 
+def notes(items: list[tuple[str, str, float]]) -> str:
+    """Every note the core still holds, as ``(note_id, text, t)``.
+
+    Sent to a console that connects while no session is live (the notes of the
+    last one are kept until the next Start) and, emptied, to every console after
+    ``notes.clear``. During a live session notes go out one at a time as
+    ``note``.
+    """
+    return json.dumps(
+        {
+            "type": "notes",
+            "notes": [{"note_id": i, "text": text, "t": t} for i, text, t in items],
+        }
+    )
+
+
 def context(notes: int, literal_lines: int, compacting: bool, omitted: bool) -> str:
     """What a question would be given right now.
 
@@ -387,18 +407,32 @@ def context(notes: int, literal_lines: int, compacting: bool, omitted: bool) -> 
     )
 
 
-def profiles(entries: list[dict[str, str]]) -> str:
+def profiles(entries: list[dict[str, Any]], *, budget_chars: int | None = None) -> str:
     """The profiles the core can load.
 
     Sent on request and after ``session.config`` fails to find one. Without it
     a console has to be told profile ids out of band, which in practice meant
     hand-editing a URL.
+
+    Each entry may carry ``chars``, the length of the profile's preamble: what
+    is prefilled into the model before the conversation. ``budget_chars`` is
+    how much of the declared context a profile may use before long calls lose
+    room (an estimate, see ``Core.profile_budget_chars``); omitted when the
+    core was not told the context size.
     """
     for entry in entries:
         missing = {"id", "label", "language", "mode"} - set(entry)
         if missing:
             raise MalformedMessage(f"profile entry missing {sorted(missing)}")
-    return json.dumps({"type": "profiles", "profiles": entries})
+    event: dict[str, Any] = {"type": "profiles", "profiles": entries}
+    if budget_chars is not None:
+        event["budget_chars"] = budget_chars
+    return json.dumps(event)
+
+
+def preamble(text: str) -> str:
+    """What a profile draft would prefill into the model, exactly."""
+    return json.dumps({"type": "preamble", "chars": len(text), "text": text})
 
 
 def profile(entry: dict[str, Any]) -> str:
@@ -406,16 +440,44 @@ def profile(entry: dict[str, Any]) -> str:
     return json.dumps({"type": "profile", "profile": entry})
 
 
-def sessions(entries: list[dict[str, Any]], recording: bool) -> str:
+def sessions(
+    entries: list[dict[str, Any]],
+    recording: bool,
+    *,
+    record_default: str = "off",
+    record_from_console: bool = False,
+    disk: dict[str, int] | None = None,
+) -> str:
     """Recorded sessions, newest first.
 
-    ``recording`` says whether the core is currently writing them. The console
-    shows it, because a tool that quietly records conversations is not one
-    anybody should trust.
+    ``recording`` says whether the configuration records sessions unless the
+    console says otherwise. ``record`` says what a session records unless the
+    console chooses, and whether it may choose. What the live session is
+    actually writing is in ``state``; the console shows that, because a tool
+    that quietly records conversations is not one anybody should trust.
     """
+    if record_default not in RECORD_LEVELS:
+        raise MalformedMessage(f"unknown record level {record_default!r}")
     return json.dumps(
-        {"type": "sessions", "recording": recording, "sessions": entries}
+        {
+            "type": "sessions",
+            "recording": recording,
+            "record": {"default": record_default, "from_console": record_from_console},
+            "disk": disk or {"used_bytes": 0, "free_bytes": 0},
+            "sessions": entries,
+        }
     )
+
+
+def session(recording: dict[str, Any]) -> str:
+    """One recorded session in full, for the review screen.
+
+    ``recording`` is ``Recording.to_dict()``: lines, hints, questions, the
+    notes the assistant summarized the call into, the notes the user typed,
+    and ``audio`` (where on the session clock the audio starts and ends, or
+    ``None``). Times are on the session clock, which is also the audio's.
+    """
+    return json.dumps({"type": "session", "session": recording})
 
 
 def export(session_id: str, markdown: str) -> str:
@@ -431,14 +493,20 @@ def state(
     lanes: dict[str, str],
     bleed_ratio: float = 0.0,
     hints_auto: bool = True,
+    recording: str = "off",
 ) -> str:
+    """The session as it stands. ``recording`` is what it is writing to disk
+    right now: ``off``, ``transcript``, or ``audio`` (transcript and audio)."""
     unknown = set(lanes) - LANES
     if unknown:
         raise MalformedMessage(f"unknown lane(s) {sorted(unknown)}")
+    if recording not in RECORD_LEVELS:
+        raise MalformedMessage(f"unknown record level {recording!r}")
     return json.dumps(
         {
             "type": "state", "session": session, "stt": stt, "llm": llm,
             "lanes": lanes, "bleed_ratio": bleed_ratio, "hints_auto": hints_auto,
+            "recording": recording,
         }
     )
 
@@ -547,6 +615,11 @@ class NoteAdd:
 
 
 @dataclass(frozen=True, slots=True)
+class NotesClear:
+    """Forget the notes kept from the last session. Refused while one is live."""
+
+
+@dataclass(frozen=True, slots=True)
 class DevicesOpen:
     """The console shows its device panel: meter every source until closed."""
 
@@ -592,6 +665,28 @@ class SessionConfig:
     profile_id: str
     language: Language
     mode: Mode
+    #: What this session writes to disk. ``None`` leaves it to the
+    #: configuration (``[session] record`` and ``record_audio``).
+    record: RecordLevel | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingSet:
+    """Change what the live session writes to disk, without stopping it.
+
+    Lowering is always allowed: if the other party asks not to be recorded,
+    that has to be possible mid-call, and stopping the session would cost the
+    prompt cache. Raising from ``transcript`` to ``audio`` is allowed once.
+    """
+
+    level: RecordLevel
+
+
+@dataclass(frozen=True, slots=True)
+class SessionDeleteAudio:
+    """Remove a recorded session's audio and keep its transcript."""
+
+    session_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -610,6 +705,13 @@ class SessionExport:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionLoad:
+    """Ask for one recorded session in full, to review it."""
+
+    session_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SessionDelete:
     """Remove a recording. Deleting has to be as easy as recording."""
 
@@ -621,6 +723,20 @@ class ProfileRequest:
     """Ask for one profile in full, context included."""
 
     profile_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileDelete:
+    """Remove a profile's file."""
+
+    profile_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProfilePreview:
+    """Ask what a draft context would prefill into the model, without saving it."""
+
+    context: dict[str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -657,6 +773,7 @@ ConsoleCommand = (
     | BleedSet
     | HintsAuto
     | NoteAdd
+    | NotesClear
     | DevicesOpen
     | DevicesClose
     | DevicesSelect
@@ -667,9 +784,14 @@ ConsoleCommand = (
     | ProfilesRequest
     | ProfileRequest
     | ProfileSave
+    | ProfileDelete
+    | ProfilePreview
     | SessionsRequest
     | SessionExport
+    | SessionLoad
     | SessionDelete
+    | SessionDeleteAudio
+    | RecordingSet
 )
 
 #: The sections a profile's context may carry. Mirrors
@@ -685,21 +807,27 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     "bleed.set": frozenset({"type", "ratio"}),
     "hints.auto": frozenset({"type", "enabled"}),
     "note.add": frozenset({"type", "text"}),
+    "notes.clear": frozenset({"type"}),
     "devices.open": frozenset({"type"}),
     "devices.close": frozenset({"type"}),
     "devices.select": frozenset({"type", "lane", "source"}),
     "devices.probe": frozenset({"type", "lane"}),
-    "session.config": frozenset({"type", "profile_id", "language", "mode"}),
+    "session.config": frozenset({"type", "profile_id", "language", "mode", "record"}),
+    "recording.set": frozenset({"type", "level"}),
+    "session.delete_audio": frozenset({"type", "session_id"}),
     "session.start": frozenset({"type"}),
     "session.stop": frozenset({"type"}),
     "profiles.request": frozenset({"type"}),
     "sessions.request": frozenset({"type"}),
     "session.export": frozenset({"type", "session_id"}),
+    "session.load": frozenset({"type", "session_id"}),
     "session.delete": frozenset({"type", "session_id"}),
     "profile.request": frozenset({"type", "profile_id"}),
     "profile.save": frozenset(
         {"type", "profile_id", "label", "language", "mode", "context"}
     ),
+    "profile.delete": frozenset({"type", "profile_id"}),
+    "profile.preview": frozenset({"type", "context"}),
 }
 
 
@@ -755,6 +883,8 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
                 f"note is {len(text)} characters; at most {MAX_NOTE_CHARS} are accepted"
             )
         return NoteAdd(text=text)
+    if kind == "notes.clear":
+        return NotesClear()
     if kind == "devices.open":
         return DevicesOpen()
     if kind == "devices.close":
@@ -782,7 +912,18 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
             profile_id=profile_id,
             language=_require_choice(obj, "language", LANGUAGES),  # type: ignore[arg-type]
             mode=_require_choice(obj, "mode", MODES),  # type: ignore[arg-type]
+            record=(
+                _require_choice(obj, "record", frozenset(RECORD_LEVELS))  # type: ignore[arg-type]
+                if "record" in obj
+                else None
+            ),
         )
+    if kind == "recording.set":
+        return RecordingSet(
+            level=_require_choice(obj, "level", frozenset(RECORD_LEVELS))  # type: ignore[arg-type]
+        )
+    if kind == "session.delete_audio":
+        return SessionDeleteAudio(session_id=_require_identifier(obj, "session_id"))
     if kind == "session.start":
         return SessionStart()
     if kind == "profiles.request":
@@ -791,21 +932,18 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
         return SessionsRequest()
     if kind == "session.export":
         return SessionExport(session_id=_require_identifier(obj, "session_id"))
+    if kind == "session.load":
+        return SessionLoad(session_id=_require_identifier(obj, "session_id"))
     if kind == "session.delete":
         return SessionDelete(session_id=_require_identifier(obj, "session_id"))
     if kind == "profile.request":
         return ProfileRequest(profile_id=_require_identifier(obj, "profile_id"))
+    if kind == "profile.delete":
+        return ProfileDelete(profile_id=_require_identifier(obj, "profile_id"))
+    if kind == "profile.preview":
+        return ProfilePreview(context=_require_context(obj))
     if kind == "profile.save":
-        context = _require(obj, "context", dict)
-        unknown = set(context) - CONTEXT_SECTIONS
-        if unknown:
-            raise MalformedMessage(
-                f"unknown context section(s) {sorted(unknown)}; "
-                f"expected {sorted(CONTEXT_SECTIONS)}"
-            )
-        for key, value in context.items():
-            if not isinstance(value, str):
-                raise MalformedMessage(f"context.{key} must be a string")
+        context = _require_context(obj)
         label = _require(obj, "label", str)
         if not label.strip():
             raise MalformedMessage("label must not be blank")
@@ -817,6 +955,21 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
             context=dict(context),
         )
     return SessionStop()
+
+
+def _require_context(obj: dict[str, Any]) -> dict[str, str]:
+    """A profile's context object: known sections only, each a string."""
+    context = _require(obj, "context", dict)
+    unknown = set(context) - CONTEXT_SECTIONS
+    if unknown:
+        raise MalformedMessage(
+            f"unknown context section(s) {sorted(unknown)}; "
+            f"expected {sorted(CONTEXT_SECTIONS)}"
+        )
+    for key, value in context.items():
+        if not isinstance(value, str):
+            raise MalformedMessage(f"context.{key} must be a string")
+    return dict(context)
 
 
 def _require_identifier(obj: dict[str, Any], key: str) -> str:

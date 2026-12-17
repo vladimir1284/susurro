@@ -25,6 +25,10 @@ susurro/
 │   ├── main.py
 │   └── backends/      # file.py (reproducción), pulse.py, pipewire.py (nunca ejecutado)
 ├── console/           # interfaz web estática, sin build; state.js es puro
+├── web/               # fuente de la consola nueva (Svelte + Tailwind); ver abajo
+├── console-next/      # su salida compilada, commiteada
+├── tokens/            # tokens de color de la consola nueva y su informe de contraste
+├── tools/             # check_contrast.py
 ├── bench/             # arnés M0: metrics.py, report.py, run.py
 │   └── results/       # mediciones versionadas, un fichero por ejecución
 ├── tests/
@@ -84,6 +88,9 @@ haya.
 |---|---|---|
 | `[stt] backend` | `fake`, `whisper`, `whispercpp` | `fake` reproduce un guion y no necesita modelo. `whispercpp` habla con un `whisper-server` de whisper.cpp en `[stt] base_url`, así que el modelo puede correr en otra máquina y no se descarga nada. |
 | `[session] record` | `false`, `true` | Apagado por defecto. Encendido, las sesiones se escriben en `[session] directory`. |
+| `[session] record_audio` | `false`, `true` | Con `record`, guarda también el audio de los dos carriles, en el reloj de la sesión (unos 230 MB por hora). |
+| `[session] record_from_console` | `true`, `false` | La consola puede elegir, por sesión, off / transcript / audio, y bajarlo a mitad de llamada. `false`: decide solo la configuración. |
+| `[session] audio_min_free_mb` | `1024` | El audio se detiene solo por debajo de este espacio libre en disco; la transcripción sigue. |
 | `[vad] backend` | `silero`, `energy`, `off` | `off` deja las sugerencias manuales. |
 | `[llm] backend` | `fake`, `openai` | `openai` es cualquier servidor compatible con OpenAI: `llama.cpp`, Ollama, vLLM, LM Studio. |
 | `[assistant]` | ausente, o las claves de `[llm]` | Preguntas escritas y sus notas. Ausente, el modelo de `[llm]` hace las dos cosas. Presente, parte de `[llm]` y sobrescribe lo que fija. |
@@ -186,8 +193,33 @@ sugerencias llegaron tarde para leerse.
 
 **History** lista las sesiones grabadas, muestra una transcripción en Markdown y la descarga
 o la borra. Borrar cuesta dos clics: no se puede deshacer, y un diálogo pesaría más de lo
-que la decisión merece. Cuando el núcleo está grabando, un indicador rojo se queda en la
-cabecera toda la sesión: lo único que un usuario no debe tener que ir a buscar.
+que la decisión merece. Una sesión grabada con su audio muestra su tamaño y se abre con un
+reproductor. El selector junto a **Start** elige qué graba la siguiente sesión (off,
+transcript, audio); durante la llamada muestra qué se está escribiendo y puede bajarlo sin
+parar. Mientras una sesión se graba, un indicador rojo en la cabecera lo dice
+("● recording" o "● recording audio"): lo único que un usuario no debe tener que ir a
+buscar.
+
+### La consola nueva (en curso)
+
+Se está construyendo una consola nueva en `web/` (Svelte 5, Tailwind 4, TypeScript) que
+sustituirá a la estática fase por fase. Se compila a `console-next/`, que está
+**commiteado**, para que usar Susurro nunca exija Node. Hoy cubre la llamada en vivo (pista,
+transcripción, notas, preguntas), Inicio (perfil, nivel de grabación, empezar, las notas de
+la última sesión), Perfiles (crear, editar, duplicar, borrar, con el tamaño de lo que el
+modelo lee primero), Sesiones (la lista, y una revisión con el audio, una línea de tiempo, la
+transcripción que sigue al audio, notas, búsqueda y exportación) y Audio. La consola
+anterior sigue siendo la que sirve el núcleo por defecto. Para probar la nueva:
+
+```bash
+.venv/bin/susurro-core --config core.toml --console-dir console-next
+```
+
+Para modificarla: Node de la versión mayor de `.nvmrc`, luego `cd web && npm ci`, y
+`npm run dev` (servidor de desarrollo que reenvía el WebSocket a un núcleo en el puerto 8723;
+abre `http://localhost:5173/?token=…`), `npm run check`, `npm test` y `npm run build` para
+reescribir `console-next/`. CI falla si el build commiteado difiere de lo que produce la
+fuente.
 
 ## Contribuir
 

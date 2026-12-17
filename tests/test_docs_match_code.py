@@ -79,12 +79,14 @@ class TestDocumentedExamples:
         known = {
             "transcript.partial", "transcript.final", "hint.start", "hint.delta",
             "hint.end", "state", "error", "ready", "hello", "profiles", "profile",
-            "sessions", "export", "ask.start", "ask.delta", "ask.end", "context",
-            "ask.request", "ask.cancel", "bleed.set", "hints.auto", "note.add", "note",
+            "sessions", "session", "export", "ask.start", "ask.delta", "ask.end", "context",
+            "ask.request", "ask.cancel", "bleed.set", "hints.auto", "note.add", "note", "notes", "notes.clear",
             "devices.open", "devices.close", "devices.select", "devices.probe", "devices", "levels",
             "hint.request", "hint.cancel", "session.config", "session.start",
             "session.stop", "profiles.request", "profile.request", "profile.save",
-            "sessions.request", "session.export", "session.delete",
+            "sessions.request", "session.export", "session.load", "session.delete",
+            "session.delete_audio", "recording.set",
+            "profile.delete", "profile.preview", "preamble",
         }
         unknown = {e["type"] for e in self.examples()} - known
         assert not unknown, f"documented message types the code does not know: {unknown}"
@@ -99,7 +101,7 @@ class TestDocumentedExamples:
             for e in self.examples()
             if e["type"].startswith(
                 ("hint.", "hints.", "ask.", "session.", "profiles.", "profile.", "bleed.",
-                 "devices.", "note.")
+                 "devices.", "note.", "notes.")
             )
             and e["type"] not in outbound
         ]
