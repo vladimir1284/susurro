@@ -38,10 +38,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--backend",
-        choices=["auto", "pulse", "pipewire"],
+        choices=["auto", "pulse", "pipewire", "coreaudio"],
         default="auto",
-        help="audio server to capture from; auto uses PulseAudio (or PipeWire's "
-        "PulseAudio layer) when it answers, otherwise PipeWire",
+        help="audio server to capture from; auto uses coreaudio on macOS, and "
+        "elsewhere PulseAudio (or PipeWire's PulseAudio layer) when it answers, "
+        "otherwise PipeWire",
     )
     parser.add_argument(
         "--list-devices", action="store_true", help="print available audio nodes and exit"
@@ -65,13 +66,20 @@ def resolve_backend(choice: str) -> str:
     """
     if choice != "auto":
         return choice
+    if sys.platform == "darwin":
+        return "coreaudio"
     from capture.backends import pulse
 
     return "pulse" if pulse.available() else "pipewire"
 
 
 def device_source_class(choice: str) -> type:
-    if resolve_backend(choice) == "pulse":
+    backend = resolve_backend(choice)
+    if backend == "coreaudio":
+        from capture.backends.coreaudio import CoreAudioSource
+
+        return CoreAudioSource
+    if backend == "pulse":
         from capture.backends.pulse import PulseSource
 
         return PulseSource
@@ -123,7 +131,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.list_devices:
         try:
-            if resolve_backend(args.backend) == "pulse":
+            backend = resolve_backend(args.backend)
+            if backend == "coreaudio":
+                from capture.backends.coreaudio import list_devices
+            elif backend == "pulse":
                 from capture.backends.pulse import list_devices
             else:
                 from capture.backends.pipewire import list_devices

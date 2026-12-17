@@ -60,7 +60,7 @@ AUTO: Literal["auto"] = "auto"
 CALL_APPS: tuple[str, ...] = (
     "chrome", "google-chrome", "chromium", "firefox", "brave", "msedge",
     "microsoft-edge", "opera", "vivaldi", "zoom", "teams", "skype", "slack",
-    "discord",
+    "discord", "safari", "arc",
 )
 
 #: Lowest level reported, in dBFS. Digital silence has no logarithm.
@@ -756,7 +756,7 @@ class DeviceManager:
         source = self.inventory.get(name)
         if source is not None:
             return source.kind
-        return "monitor" if name.endswith(".monitor") else "input"
+        return "monitor" if name.endswith(".monitor") or name.startswith("tap:") else "input"
 
     def _start_reader(self, name: str) -> _Reader:
         reader = self._readers.get(name)

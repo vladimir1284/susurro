@@ -17,6 +17,7 @@ from typing import Any
 
 from core.bleed import BleedGate
 from core.devices import DeviceManager, default_remember_path, pulse_available
+from core.devices_mac import mac_available, mac_source, read_mac_inventory
 from core.llm.base import Assistant, HintGenerator
 from core.server import CONSOLE_ROOT, DEFAULT_PORT, Core, load_config, run
 from core.session import memory
@@ -118,16 +119,27 @@ def build_assistant(config: dict[str, Any]) -> Assistant | None:
 def build_devices(section: dict[str, Any], core: Core) -> DeviceManager | None:
     """The core captures this machine's devices unless told not to.
 
-    On by default where a PulseAudio-compatible server answers: picking the
+    On by default where a PulseAudio-compatible server answers, or on macOS
+    once ``susurro-mac-audio`` is built: picking the
     microphone and seeing its level in the console is what stops the failures
     of 2026-11-23 (a dead lane nobody noticed, a microphone of exact zeros).
     Nothing is opened until a console asks, or ``mic``/``far`` name a source.
     """
     if not section.get("local", True):
         return None
+    backend: dict[str, Any] = {}
     if not pulse_available():
-        log.info("no PulseAudio-compatible server: lanes come from susurro-capture only")
-        return None
+        if sys.platform == "darwin" and mac_available():
+            backend = {"open_source": mac_source, "inventory_reader": read_mac_inventory}
+        elif sys.platform == "darwin":
+            log.info(
+                "susurro-mac-audio not built (tools/macos/build.sh): "
+                "lanes come from susurro-capture only"
+            )
+            return None
+        else:
+            log.info("no PulseAudio-compatible server: lanes come from susurro-capture only")
+            return None
     initial = {lane: section.get(lane) or None for lane in ("mic", "far")}
     for lane, choice in initial.items():
         if choice == "auto" and lane != "far":
@@ -140,7 +152,8 @@ def build_devices(section: dict[str, Any], core: Core) -> DeviceManager | None:
     else:
         remember_path = Path(str(remember)).expanduser()
     return DeviceManager(
-        sink=core, publish=core.broadcast, initial=initial, remember=remember_path
+        sink=core, publish=core.broadcast, initial=initial, remember=remember_path,
+        **backend,
     )
 
 

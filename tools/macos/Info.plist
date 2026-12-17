@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>dev.susurro.tap-spike</string>
+	<string>dev.susurro.mac-audio</string>
 	<key>CFBundleName</key>
-	<string>susurro tap spike</string>
+	<string>susurro-mac-audio</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Susurro captura el audio de la llamada para transcribirlo.</string>
 </dict>

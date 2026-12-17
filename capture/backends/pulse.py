@@ -26,29 +26,16 @@ silence at wall-clock pace rather than left to stall.
 
 from __future__ import annotations
 
-import os
-import select
 import shutil
 import subprocess
-import time
-from collections.abc import Iterator
 
 from capture.backends.base import SourceError
-from capture.codec import FRAME_BYTES
+from capture.backends.pipe import PipeSource
 from core.protocol import FRAME_MS, SAMPLE_RATE
 
-FRAME_S = FRAME_MS / 1000
 
-#: How long a stream may say nothing before silence is substituted. Longer than
-#: a frame so ordinary scheduling jitter never injects a gap into live audio.
-STALL_S = 3 * FRAME_S
-
-SILENCE = bytes(FRAME_BYTES)
-
-
-class PulseSource:
-    #: A device: ending is a failure to recover from, not the end of the lane.
-    live = True
+class PulseSource(PipeSource):
+    program = "parec"
 
     def __init__(self, source: str, *, label: str = ""):
         if shutil.which("parec") is None:
@@ -56,75 +43,23 @@ class PulseSource:
                 "parec not found. Install pulseaudio-utils "
                 "(Debian/Ubuntu: `apt install pulseaudio-utils`)."
             )
+        super().__init__(label=label or source)
         self.source = source
-        self.label = label or source
-        self._process: subprocess.Popen[bytes] | None = None
-
-    @property
-    def pid(self) -> int | None:
-        """The ``parec`` process, by which the audio server names its stream."""
-        return self._process.pid if self._process is not None else None
 
     @property
     def description(self) -> str:
         return f"pulse:{self.label}"
 
-    def frames(self) -> Iterator[bytes]:
-        self._process = subprocess.Popen(
-            [
-                "parec",
-                f"--device={self.source}",
-                "--format=s16le",
-                f"--rate={SAMPLE_RATE}",
-                "--channels=1",
-                "--raw",
-                f"--latency-msec={FRAME_MS}",
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        stdout = self._process.stdout
-        assert stdout is not None
-        fd = stdout.fileno()
-        pending = bytearray()
-        #: Wall-clock time the frames yielded so far account for. Real audio
-        #: advances it by what it carries; a stall is filled with silence up to
-        #: the present, so the lane's timeline tracks the clock either way.
-        covered = time.monotonic()
-        while True:
-            ready, _, _ = select.select([fd], [], [], STALL_S)
-            if ready:
-                chunk = os.read(fd, FRAME_BYTES * 8)
-                if not chunk:
-                    break
-                pending.extend(chunk)
-                while len(pending) >= FRAME_BYTES:
-                    yield bytes(pending[:FRAME_BYTES])
-                    del pending[:FRAME_BYTES]
-                    covered += FRAME_S
-            elif self._process.poll() is not None:
-                break
-            else:
-                now = time.monotonic()
-                while covered + FRAME_S <= now:
-                    yield SILENCE
-                    covered += FRAME_S
-        self._raise_if_failed()
-
-    def _raise_if_failed(self) -> None:
-        process = self._process
-        if process is None:
-            return
-        process.wait(timeout=2)
-        if process.returncode not in (0, None):
-            stderr = (process.stderr.read() if process.stderr else b"").decode(
-                errors="replace"
-            )
-            raise SourceError(f"parec exited {process.returncode}: {stderr.strip()}")
-
-    def close(self) -> None:
-        if self._process and self._process.poll() is None:
-            self._process.terminate()
+    def command(self) -> list[str]:
+        return [
+            "parec",
+            f"--device={self.source}",
+            "--format=s16le",
+            f"--rate={SAMPLE_RATE}",
+            "--channels=1",
+            "--raw",
+            f"--latency-msec={FRAME_MS}",
+        ]
 
 
 def available() -> bool:
