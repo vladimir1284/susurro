@@ -271,7 +271,7 @@ def run_checks(
     allow_public_bind: bool = False,
     transport: httpx.BaseTransport | None = None,
 ) -> list[Result]:
-    from core.main import assistant_config
+    from core.factory import assistant_config
 
     results = [check_opus(), *check_server(settings, allow_public_bind)]
     profiles, languages = check_profiles(Path(settings["profiles"]))

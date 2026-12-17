@@ -163,6 +163,10 @@ A question is at most 2000 characters, and blank ones are refused.
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — senior backend","language":"en","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
 {"type":"profile.delete","profile_id":"backend-role-acme"}
 {"type":"profile.preview","context":{"resume":"…","role":"…","notes":"…"}}
+{"type":"models.request"}
+{"type":"models.save","stt":{"backend":"whispercpp","base_url":"http://127.0.0.1:8081"},"llm":{"backend":"openai","base_url":"http://127.0.0.1:8080","model":"local","temperature":0.3,"context_tokens":16384},"assistant":null,"confirm_remote":false}
+{"type":"models.reset"}
+{"type":"models.check","draft":{"llm":{"backend":"openai","base_url":"http://192.168.1.20:11434","model":"qwen3.5:9b"}}}
 ```
 
 ## Audio devices
@@ -372,6 +376,60 @@ preamble that gets prefilled into the
 [prompt cache](inference.md#prompt-cache-is-a-requirement-not-an-optimization). Changing
 it mid-session invalidates that cache and is therefore rejected, not silently honoured.
 
+## Models
+
+The console can see which models the core uses and, unless `[server] models_editable =
+false`, point it at others without editing `core.toml` or restarting.
+
+```json
+{"type":"models","editable":true,"overlay":"active","context_tokens":16384,"profile_budget_chars":29536,"stt":{"backend":"whispercpp","base_url":"http://127.0.0.1:8081","locality":"local","source":"toml"},"llm":{"backend":"openai","base_url":"http://127.0.0.1:8080","model":"local","temperature":0.3,"context_tokens":16384,"api_key_set":false,"locality":"local","source":"overlay"},"assistant":null}
+{"type":"models.checked","results":[{"slot":"llm","status":"ok","name":"hints","detail":"http://127.0.0.1:8080 (gemma-4-E2B) answered 'ready' in 0.19 s","locality":"local"}]}
+```
+
+A console is greeted with `models` between `profiles` and `state`, and `models.request` asks
+for it again. Three slots: `stt` (speech), `llm` (hints) and `assistant` (questions and the
+summaries of a long call). `assistant: null` means the hint model does both — one server, one
+cache, one prefilled preamble, the arrangement that has been measured. `source` says where a
+slot's values come from (`default`, `toml` or `overlay`), and `locality` whether its server is
+on this machine's networks (`local`) or not (`remote`). An API key is never sent; `api_key_set`
+says whether there is one.
+
+`models.save` sends all three slots. Each is checked field by field: `backend` is
+`fake|whisper|whispercpp` for `stt` and `fake|openai` for the others; `base_url` must be
+`http(s)://host[:port]` with no path and no credentials; `model` must not be empty;
+`temperature` is 0 to 2; `context_tokens` (hint model only) is the context the hint server was
+started with, and sizes `profile_budget_chars`. `language` is not accepted: each profile sets
+it. An `api_key` left out keeps the one there is, `""` removes it.
+
+Saving is refused during a live session (`bad_transition`): the profile is already prefilled
+into the model. Otherwise the core builds the new backends, writes the overlay, and only then
+swaps them in, so a failure (`models_failed`) leaves the previous models working. `llm` in
+`state` goes back to `unknown`, and every console is sent `models`, `profiles` (the budget may
+have changed) and `state`. `models.reset` forgets the overlay and goes back to `core.toml`.
+
+What the console saves goes to an overlay, `$XDG_STATE_HOME/susurro/models.json` by default
+(`[server] models_overlay` moves it, or `false` keeps changes only until restart), written
+atomically and readable by its owner only, since it may hold an API key. It wins over
+`core.toml` for the model settings and nothing else; `core.toml` is never written. `overlay` in
+`models` is `none`, `active` or `off`.
+
+!!! warning "A remote endpoint receives the conversation"
+    Hints and questions send the transcript and the profile to the model server. An endpoint
+    is `local` if its host is loopback, a private range (RFC 1918, link-local, IPv6
+    unique-local) or `100.64.0.0/10` (Tailscale), or a name all of whose addresses are; a
+    public address, or a name that resolves elsewhere or not at all, is `remote`. Saving a
+    remote endpoint without `confirm_remote: true` is refused with `bad_request`, by the core
+    and not only by the console, because the token is all it takes to send the command.
+    Names are resolved when saving and testing, not again afterwards.
+
+`models.check` tests the models in the background, or a `draft` of any slots, with the same
+probes as `susurro-core --check`: a real decode of half a second of silence, a real
+completion of "Reply with the single word: ready". No user text is sent, so a draft needs no
+confirmation. The answer, `models.checked`, goes to the console that asked, with `ok`, `warn`
+or `fail` and the core's own detail per slot. A probe can wait up to a minute for a cold model;
+other commands are answered meanwhile. One check runs at a time (another is a `bad_request`),
+and it is dropped if the console that asked goes away.
+
 ## Error codes
 
 Every error the core sends carries one of these. The list is exhaustive and checked by a
@@ -387,7 +445,7 @@ the suite.
 | `lane_busy` | Something is already connected on that lane. |
 | `device_error` | A device command reached a core that does not capture devices itself, named a source that does not exist, or asked for `auto` on the mic lane. |
 | `bad_transition` | A command arrived in a session phase that does not allow it — a hint with no live session, `session.config` while live. |
-| `bad_request` | A profile is missing, invalid, or disagrees with the `session.config` that named it. |
+| `bad_request` | A profile is missing, invalid, or disagrees with the `session.config` that named it; or a model change is not allowed (not editable here, a remote endpoint without confirmation, a check already running). |
 | `llm_unavailable` | The model server did not answer when the session started. Transcription still works; hints will not until it is back. |
 | `stt_failed` | A recognition pass raised, or the speech backend would not warm up at `session.start` (the session then stays `configured`). A failed pass leaves the lane up: a transcription hiccup must not become a dead microphone for the rest of a call. |
 | `history_failed` | Recording is disabled, or a recorded session is missing or unreadable. |
@@ -395,6 +453,7 @@ the suite.
 | `ask_failed` | Answering a question raised, missed a deadline, or produced nothing. The matching `ask.end` carries `reason: "error"`. |
 | `ask_unavailable` | The configured model backend cannot answer questions. Both shipped backends can. |
 | `compact_failed` | Summarizing the earlier conversation failed. Sent once until a summary succeeds; it is retried every 30 seconds meanwhile. Questions still work, with less of the call. |
+| `models_failed` | The new model settings could not be built, or the overlay could not be written or removed. The previous models stay in use. |
 | `protocol_error` | Base code; not emitted directly. |
 
 ## Profiles

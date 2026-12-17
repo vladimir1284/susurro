@@ -134,6 +134,31 @@ Los `base_url` del core siguen siendo `127.0.0.1`. Un Mac que se duerme congela 
 petición durante segundos; mantenlo despierto (`sudo pmset -a sleep 0`, ver
 [Hardware](../hardware.md)).
 
+## Modelos guardados desde la consola
+
+La consola también puede cambiar los modelos, sin editar este archivo ni reiniciar el
+núcleo (no durante una llamada: el perfil ya está cargado en el modelo). Lo que guarda va a
+`$XDG_STATE_HOME/susurro/models.json` —`~/.local/state/susurro/models.json` en la mayoría de
+sistemas— y sustituye a `core.toml` en los ajustes de modelos, en nada más:
+
+```
+línea de comandos  >  models.json (la consola)  >  core.toml  >  valores por defecto
+```
+
+`core.toml` nunca se escribe, así que sus comentarios sobreviven. Borrar `models.json`, o
+**Reset** en la consola, vuelve a él. En `[server]`, `models_overlay` mueve el archivo
+(`false` conserva los cambios de la consola solo hasta reiniciar) y `models_editable =
+false` deja los modelos en solo lectura desde la consola. El archivo puede contener una
+clave de API, así que solo lo puede leer su dueño, y la clave no se vuelve a mostrar.
+
+!!! warning "Un modelo fuera de tu red recibe la conversación"
+    Al servidor del modelo se le envían la transcripción y el perfil. La consola solo puede
+    guardar una dirección fuera de las redes de esta máquina (loopback, rangos privados,
+    Tailscale) tras una confirmación explícita, y mientras se use una el núcleo lo registra.
+    Ver [Protocolo](../architecture/protocol.md#modelos) para cómo se clasifica una dirección.
+
+`--check` también lee `models.json`, así que comprueba lo que el núcleo va a usar de verdad.
+
 ## Comprobar antes de una llamada
 
 ```bash

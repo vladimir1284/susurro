@@ -87,6 +87,8 @@ class TestDocumentedExamples:
             "sessions.request", "session.export", "session.load", "session.delete",
             "session.delete_audio", "recording.set",
             "profile.delete", "profile.preview", "preamble",
+            "models", "models.request", "models.save", "models.reset", "models.check",
+            "models.checked",
         }
         unknown = {e["type"] for e in self.examples()} - known
         assert not unknown, f"documented message types the code does not know: {unknown}"
@@ -94,14 +96,14 @@ class TestDocumentedExamples:
     def test_console_command_examples_parse(self) -> None:
         outbound = {
             "hint.start", "hint.delta", "hint.end", "ask.start", "ask.delta",
-            "ask.end", "profile", "sessions",
+            "ask.end", "profile", "sessions", "models.checked",
         }
         commands = [
             e
             for e in self.examples()
             if e["type"].startswith(
                 ("hint.", "hints.", "ask.", "session.", "profiles.", "profile.", "bleed.",
-                 "devices.", "note.", "notes.")
+                 "devices.", "note.", "notes.", "models.")
             )
             and e["type"] not in outbound
         ]

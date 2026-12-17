@@ -56,6 +56,13 @@ MAX_BLEED_RATIO: Final = 8.0
 #: thing; the cap is the question's, for the same reason.
 MAX_NOTE_CHARS: Final = 2000
 
+#: The model slots the console can configure, and the backends each accepts.
+MODEL_SLOTS: Final[tuple[str, ...]] = ("stt", "llm", "assistant")
+STT_BACKENDS: Final[frozenset[str]] = frozenset({"fake", "whisper", "whispercpp"})
+LLM_BACKENDS: Final[frozenset[str]] = frozenset({"fake", "openai"})
+#: Highest sampling temperature the console may set.
+MAX_TEMPERATURE: Final = 2.0
+
 #: The only audio format the core accepts. Both values are fixed rather than
 #: negotiated: 16 kHz is what the speech models consume, and a 20 ms frame is
 #: what the voice activity detector steps on.
@@ -367,6 +374,52 @@ def note(note_id: str, text: str, t: float) -> str:
     """A note the user added, at ``t`` seconds on the session timeline: the
     clock transcript lines are stamped with, so it sorts among them."""
     return json.dumps({"type": "note", "note_id": note_id, "text": text, "t": t})
+
+
+def models(
+    *,
+    editable: bool,
+    overlay: str,
+    stt: dict[str, Any],
+    llm: dict[str, Any],
+    assistant: dict[str, Any] | None,
+    context_tokens: int,
+    profile_budget_chars: int | None,
+) -> str:
+    """The models the core uses, for the console's Models screen.
+
+    ``overlay`` is ``none`` (nothing saved from the console), ``active`` or
+    ``off`` (the console's changes last until restart). Each slot says where
+    its values come from (``source``) and whether its server is on this
+    machine's networks (``locality``). An API key is never sent: only
+    ``api_key_set``. ``assistant`` is null when the hint model answers
+    questions too.
+    """
+    if overlay not in {"none", "active", "off"}:
+        raise MalformedMessage(f"unknown overlay state {overlay!r}")
+    for slot in (stt, llm, assistant):
+        if slot is not None and "api_key" in slot:
+            raise MalformedMessage("an API key must never leave the core")
+    return json.dumps(
+        {
+            "type": "models", "editable": editable, "overlay": overlay,
+            "context_tokens": context_tokens,
+            "profile_budget_chars": profile_budget_chars,
+            "stt": stt, "llm": llm, "assistant": assistant,
+        }
+    )
+
+
+def models_check(results: list[dict[str, Any]]) -> str:
+    """What testing each model found: ``ok``, ``warn`` or ``fail`` per slot.
+
+    The answer to ``models.check``, named apart from it so that a message's
+    type alone says which way it goes.
+    """
+    for result in results:
+        if result.get("status") not in {"ok", "warn", "fail"}:
+            raise MalformedMessage(f"unknown check status {result.get('status')!r}")
+    return json.dumps({"type": "models.checked", "results": results})
 
 
 def notes(items: list[tuple[str, str, float]]) -> str:
@@ -765,8 +818,48 @@ class SessionStop:
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class ModelsRequest:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class ModelsSave:
+    """Point the core at other models. Refused during a live session.
+
+    ``assistant`` None means the hint model answers questions too. An endpoint
+    off this machine's networks needs ``confirm_remote``: it would receive the
+    transcript and the profile.
+    """
+
+    stt: dict[str, Any]
+    llm: dict[str, Any]
+    assistant: dict[str, Any] | None
+    confirm_remote: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ModelsReset:
+    """Forget what the console saved and go back to the configuration file."""
+
+
+@dataclass(frozen=True, slots=True)
+class ModelsCheck:
+    """Test the models, or a draft of them, in the background.
+
+    A slot missing from ``draft`` is tested as configured. A draft
+    ``assistant`` of None reports that the hint model answers.
+    """
+
+    draft: dict[str, dict[str, Any] | None]
+
+
 ConsoleCommand = (
-    HintRequest
+    ModelsRequest
+    | ModelsSave
+    | ModelsReset
+    | ModelsCheck
+    | HintRequest
     | HintCancel
     | AskRequest
     | AskCancel
@@ -828,6 +921,10 @@ _COMMAND_FIELDS: Final[dict[str, frozenset[str]]] = {
     ),
     "profile.delete": frozenset({"type", "profile_id"}),
     "profile.preview": frozenset({"type", "context"}),
+    "models.request": frozenset({"type"}),
+    "models.save": frozenset({"type", "stt", "llm", "assistant", "confirm_remote"}),
+    "models.reset": frozenset({"type"}),
+    "models.check": frozenset({"type", "draft"}),
 }
 
 
@@ -942,6 +1039,39 @@ def parse_console_command(raw: str | bytes) -> ConsoleCommand:
         return ProfileDelete(profile_id=_require_identifier(obj, "profile_id"))
     if kind == "profile.preview":
         return ProfilePreview(context=_require_context(obj))
+    if kind == "models.request":
+        return ModelsRequest()
+    if kind == "models.reset":
+        return ModelsReset()
+    if kind == "models.save":
+        if "assistant" not in obj:
+            raise MalformedMessage("missing required field 'assistant' (null for the hint model)")
+        confirm = obj.get("confirm_remote", False)
+        if not isinstance(confirm, bool):
+            raise MalformedMessage("confirm_remote must be a boolean")
+        return ModelsSave(
+            stt=parse_model_slot("stt", _require(obj, "stt", dict)),
+            llm=parse_model_slot("llm", _require(obj, "llm", dict)),
+            assistant=(
+                None if obj["assistant"] is None
+                else parse_model_slot("assistant", _require(obj, "assistant", dict))
+            ),
+            confirm_remote=confirm,
+        )
+    if kind == "models.check":
+        raw = obj.get("draft", {})
+        if not isinstance(raw, dict):
+            raise MalformedMessage("draft must be an object")
+        _reject_unknown(raw, frozenset(MODEL_SLOTS), "models.check draft")
+        draft: dict[str, dict[str, Any] | None] = {}
+        for slot, value in raw.items():
+            if value is None and slot == "assistant":
+                draft[slot] = None
+            elif isinstance(value, dict):
+                draft[slot] = parse_model_slot(slot, value)
+            else:
+                raise MalformedMessage(f"draft.{slot} must be an object")
+        return ModelsCheck(draft=draft)
     if kind == "profile.save":
         context = _require_context(obj)
         label = _require(obj, "label", str)
@@ -970,6 +1100,86 @@ def _require_context(obj: dict[str, Any]) -> dict[str, str]:
         if not isinstance(value, str):
             raise MalformedMessage(f"context.{key} must be a string")
     return dict(context)
+
+
+_STT_FIELDS: Final = {
+    "fake": frozenset({"backend"}),
+    "whisper": frozenset({"backend", "model", "device", "compute_type"}),
+    "whispercpp": frozenset({"backend", "base_url"}),
+}
+_LLM_FIELDS: Final = {
+    "fake": frozenset({"backend"}),
+    "openai": frozenset({"backend", "base_url", "model", "temperature", "api_key"}),
+}
+
+
+def parse_model_slot(slot: str, raw: dict[str, Any]) -> dict[str, Any]:
+    """One model slot as the console sends it, checked field by field.
+
+    ``language`` is not accepted: each profile sets it. ``api_key`` omitted
+    means keep the one there is, ``""`` remove it. ``context_tokens`` belongs
+    to the hint model only: it is the size the hint server was started with.
+    """
+    where = f"models {slot}"
+    if slot == "stt":
+        backend = _require_choice(raw, "backend", STT_BACKENDS)
+        _reject_unknown(raw, _STT_FIELDS[backend], where)
+        out: dict[str, Any] = {"backend": backend}
+        if backend == "whispercpp":
+            out["base_url"] = check_base_url(_require(raw, "base_url", str))
+        for key in ("model", "device", "compute_type"):
+            if key in raw:
+                out[key] = _require(raw, key, str).strip()
+        return out
+    if slot not in {"llm", "assistant"}:
+        raise MalformedMessage(f"unknown model slot {slot!r}")
+    backend = _require_choice(raw, "backend", LLM_BACKENDS)
+    known = _LLM_FIELDS[backend] | ({"context_tokens"} if slot == "llm" else frozenset())
+    _reject_unknown(raw, known, where)
+    out = {"backend": backend}
+    if backend == "openai":
+        out["base_url"] = check_base_url(_require(raw, "base_url", str))
+        model = _require(raw, "model", str).strip()
+        if not model:
+            raise MalformedMessage(f"{where}: model must not be empty")
+        out["model"] = model
+        if "temperature" in raw:
+            temperature = _require(raw, "temperature", (int, float))
+            if isinstance(temperature, bool) or not 0 <= temperature <= MAX_TEMPERATURE:
+                raise MalformedMessage(f"{where}: temperature must be between 0 and {MAX_TEMPERATURE}")
+            out["temperature"] = float(temperature)
+        if "api_key" in raw:
+            out["api_key"] = _require(raw, "api_key", str).strip()
+    if "context_tokens" in raw:
+        tokens = _require(raw, "context_tokens", int)
+        if tokens <= 0:
+            raise MalformedMessage(f"{where}: context_tokens must be a positive integer")
+        out["context_tokens"] = tokens
+    return out
+
+
+def check_base_url(url: str) -> str:
+    """``http(s)://host[:port][/]``, nothing more: no path, query or credentials.
+
+    A password in a URL ends up in logs and in the console's screen; a path is
+    not how any of the supported servers is addressed.
+    """
+    from urllib.parse import urlsplit
+
+    url = url.strip()
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError as exc:
+        raise MalformedMessage(f"base_url {url!r} is not a valid address: {exc}") from exc
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise MalformedMessage(f"base_url {url!r} must be http(s)://host[:port]")
+    if parts.username is not None or parts.password is not None:
+        raise MalformedMessage("base_url must not carry credentials; use api_key")
+    if parts.path not in {"", "/"} or parts.query or parts.fragment:
+        raise MalformedMessage(f"base_url {url!r} must be http(s)://host[:port], with no path")
+    del port
+    return url.rstrip("/")
 
 
 def _require_identifier(obj: dict[str, Any], key: str) -> str:

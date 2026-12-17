@@ -133,6 +133,31 @@ ssh -f -N -L 8080:127.0.0.1:8080 -L 8081:127.0.0.1:8081 user@model-machine
 The core's `base_url`s then stay `127.0.0.1`. A Mac that goes to sleep stalls every request
 for seconds at a time; keep it awake (`sudo pmset -a sleep 0`, see [Hardware](../hardware.md)).
 
+## Models saved from the console
+
+The console can change the models too, without editing this file or restarting the core
+(not during a call: the profile is already loaded in the model). What it saves goes to
+`$XDG_STATE_HOME/susurro/models.json` — `~/.local/state/susurro/models.json` on most
+systems — and overrides `core.toml` for the model settings, nothing else:
+
+```
+command line  >  models.json (the console)  >  core.toml  >  defaults
+```
+
+`core.toml` is never written, so its comments survive. Deleting `models.json`, or
+**Reset** in the console, goes back to it. In `[server]`, `models_overlay` moves the file
+(`false` keeps the console's changes only until restart) and `models_editable = false`
+makes the models read-only from the console. The file may hold an API key, so it is
+readable by its owner only, and the key is never shown again.
+
+!!! warning "A model outside your network receives the conversation"
+    The model server is sent the transcript and the profile. The console can save an
+    address outside this machine's networks (loopback, private ranges, Tailscale) only after
+    an explicit confirmation, and while one is in use the core logs it. See
+    [Protocol](../architecture/protocol.md#models) for how an address is classified.
+
+`--check` reads `models.json` too, so it checks what the core will actually use.
+
 ## Check before a call
 
 ```bash
