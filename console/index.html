@@ -3,165 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
+<script>
+(function () {
+  try {
+    var saved = localStorage.getItem("susurro.theme");
+    var dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = saved === "light" || saved === "dark" ? saved : dark ? "dark" : "light";
+  } catch (e) { document.documentElement.dataset.theme = "dark"; }
+})();
+</script>
 <title>Susurro console</title>
-<link rel="stylesheet" href="console.css">
+  <script type="module" crossorigin src="./assets/index-DOK-be7X.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-cCoAezmo.css">
 </head>
 <body>
-<header>
-  <h1>Susurro</h1>
-  <span class="pill" id="session-pill" data-session="idle">idle</span>
-  <span class="lane-group">
-    <span class="pill" id="lane-mic" data-up="false">mic</span>
-    <span class="meter mini" id="meter-mic" hidden><span class="fill"></span></span>
-  </span>
-  <span class="lane-group">
-    <span class="pill" id="lane-far" data-up="false">far</span>
-    <span class="meter mini" id="meter-far" hidden><span class="fill"></span></span>
-  </span>
-  <span class="pill" id="recording-pill" hidden>● recording</span>
-  <span class="pill" id="latency-pill" hidden></span>
-  <span class="pill" id="link-pill" hidden>reconnecting…</span>
-  <span class="pill" id="model-pill" hidden></span>
-  <span class="pill" id="context-pill" hidden></span>
-  <span class="spacer"></span>
-  <span class="bleed-control" role="group" aria-label="Loudspeaker filter"
-        title="Raise it when what the speakers play shows up as your words. Too high also drops your own quiet words.">
-    <button id="bleed-down" type="button" aria-label="Lower the loudspeaker filter" disabled>−</button>
-    <span class="pill" id="bleed-value">speakers –</span>
-    <button id="bleed-up" type="button" aria-label="Raise the loudspeaker filter" disabled>+</button>
-  </span>
-  <label class="visually-hidden" for="profile">Profile</label>
-  <select id="profile" aria-label="Profile"></select>
-  <select id="record" aria-label="What to record"
-          title="What this session writes to disk. Choose before Start; during the call it can be lowered at any time (and raised from off once). Audio is about 230 MB per hour.">
-    <option value="off">record: off</option>
-    <option value="transcript">record: transcript</option>
-    <option value="audio">record: audio</option>
-  </select>
-  <button id="start" type="button">Start</button>
-  <button id="hint-button" type="button" disabled>Hint</button>
-  <button id="hints-auto" type="button" aria-pressed="true" disabled
-          title="Whether a hint is written by itself each time the other party stops talking. The Hint button and questions work either way.">auto hints: on</button>
-  <button id="stop" type="button" disabled>Stop</button>
-  <button id="edit" type="button" disabled>Edit</button>
-  <button id="new" type="button">New</button>
-  <button id="history" type="button">History</button>
-  <button id="audio" type="button" hidden>Audio</button>
-</header>
-
-<section id="audio-panel" aria-label="Audio devices" hidden>
-  <div class="row">
-    <strong>Audio</strong>
-    <span class="hint-text">Speak, and play something from the call: each bar should move.</span>
-    <span class="spacer"></span>
-    <button id="audio-close" type="button">Close</button>
-  </div>
-  <div class="audio-lane" data-lane="mic">
-    <label for="audio-mic">Your microphone <span class="muted">(mic)</span></label>
-    <div class="row">
-      <select id="audio-mic"></select>
-      <span class="meter" id="audio-meter-mic"><span class="fill"></span><span class="target"></span></span>
-      <span class="db" id="audio-db-mic"></span>
-    </div>
-    <p class="lane-note" id="audio-note-mic"></p>
-    <div class="row probe-row">
-      <button id="audio-probe" type="button">Find my microphone</button>
-      <span class="lane-note" id="audio-probe-text" aria-live="polite"></span>
-      <button id="audio-probe-use" type="button" hidden>Use it</button>
-    </div>
-  </div>
-  <div class="audio-lane" data-lane="far">
-    <label for="audio-far">The call <span class="muted">(far: what your speakers or headset play)</span></label>
-    <div class="row">
-      <select id="audio-far"></select>
-      <span class="meter" id="audio-meter-far"><span class="fill"></span><span class="target"></span></span>
-      <span class="db" id="audio-db-far"></span>
-    </div>
-    <p class="lane-note" id="audio-note-far"></p>
-  </div>
-  <details id="audio-all">
-    <summary>All sources</summary>
-    <ul id="audio-sources"></ul>
-  </details>
-</section>
-
-<section id="history-panel" aria-label="Recorded sessions" hidden>
-  <div class="row">
-    <strong>Recorded sessions</strong>
-    <span class="spacer"></span>
-    <button id="history-close" type="button">Close</button>
-  </div>
-  <p id="history-empty" hidden></p>
-  <ul id="history-list"></ul>
-  <div id="export-view" hidden>
-    <div class="row">
-      <strong id="export-title"></strong>
-      <span class="spacer"></span>
-      <a id="export-download" download>Download</a>
-      <button id="export-close" type="button">Back</button>
-    </div>
-    <audio id="export-audio" controls preload="none" hidden></audio>
-    <pre id="export-text"></pre>
-  </div>
-</section>
-
-<section id="editor" aria-label="Profile editor" hidden>
-  <div class="row">
-    <label for="editor-label">Label</label>
-    <input id="editor-label" type="text" autocomplete="off">
-    <label for="editor-language">Language</label>
-    <select id="editor-language">
-      <option value="en">en</option>
-      <option value="es">es</option>
-    </select>
-    <label for="editor-mode">Mode</label>
-    <select id="editor-mode">
-      <option value="conversational">conversational</option>
-      <option value="technical">technical</option>
-      <option value="business">business</option>
-    </select>
-  </div>
-  <label for="editor-resume">Background</label>
-  <textarea id="editor-resume" rows="6"></textarea>
-  <label for="editor-role">This session</label>
-  <textarea id="editor-role" rows="4"></textarea>
-  <label for="editor-notes">Notes</label>
-  <textarea id="editor-notes" rows="3"></textarea>
-  <div class="row">
-    <button id="editor-save" type="button">Save</button>
-    <button id="editor-close" type="button">Close</button>
-    <span id="editor-status"></span>
-  </div>
-</section>
-
-<main id="transcript" aria-live="polite" aria-label="Transcript"></main>
-
-<form id="note-form" class="row" autocomplete="off" aria-label="Notes">
-  <label class="visually-hidden" for="note-input">Note</label>
-  <input id="note-input" type="text" maxlength="2000"
-         placeholder="Note to self… (Enter saves it, stamped with the call's time)" disabled>
-  <button id="note-button" type="submit" disabled>Note</button>
-</form>
-
-<section id="ask-panel" aria-label="Questions about the call">
-  <div id="ask-thread" aria-live="polite"></div>
-  <form id="ask-form" class="row" autocomplete="off">
-    <label class="visually-hidden" for="ask-input">Question</label>
-    <input id="ask-input" type="text" maxlength="2000"
-           placeholder="Ask about the call…" disabled>
-    <button id="ask-button" type="submit" disabled>Ask</button>
-    <button id="ask-cancel" type="button" hidden>Cancel</button>
-  </form>
-</section>
-
-<section id="hint-panel" aria-live="assertive" aria-label="Current hint">
-  <pre id="hint-body"></pre>
-  <div id="hint-meta"></div>
-</section>
-
-<div id="errors" role="status"></div>
-
-<script type="module" src="app.js"></script>
+<div id="app"></div>
 </body>
 </html>
