@@ -21,8 +21,12 @@ import re
 from collections import Counter
 
 #: Letters including the Spanish and Portuguese accented ones, then anything a
-#: technical term can contain.
-_TOKEN = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9+#]*")
+#: technical term can contain. Hyphenated parts stay together, so a name like
+#: "MIR-Gen-Miner" or "Connect-4" is one term rather than its fragments.
+_TOKEN = re.compile(
+    r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9+#]*"
+    r"(?:-[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9+#]*)*"
+)
 _SENTENCE_END = re.compile(r"[.!?¿¡:\n]\s*$")
 
 #: Enough to cover a profile's real vocabulary, few enough to stay well inside
@@ -31,8 +35,6 @@ MAX_TERMS = 40
 
 
 def _shape_is_term(word: str) -> bool:
-    if len(word) < 2:
-        return False
     if any(ch.isdigit() for ch in word):
         return True
     if word.isupper():  # PLC, TCP, MQTT
@@ -48,6 +50,11 @@ def extract(context: dict[str, str], limit: int = MAX_TERMS) -> list[str]:
     for text in context.values():
         for match in _TOKEN.finditer(text):
             word = match.group()
+            # A single letter is a variable or an initial ("P.O", "Q_gen",
+            # "Ansel Y."), never a word a recognizer needs help with; nor is
+            # one joined to something by a hyphen, which is arithmetic ("n-1").
+            if len(word.split("-", 1)[0]) < 2:
+                continue
             before = text[: match.start()]
             starts_sentence = not before.strip() or bool(_SENTENCE_END.search(before))
             capitalised = word[0].isupper() and not starts_sentence
