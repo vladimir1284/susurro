@@ -2,6 +2,7 @@
   // Frame of the "prepare" screens: app bar, navigation (bottom bar on a phone,
   // left rail wide), content.
   import type { Snippet } from "svelte";
+  import RemoteModelPill from "../../components/RemoteModelPill.svelte";
   import Pill from "../../components/ui/Pill.svelte";
   import SegmentedControl from "../../components/ui/SegmentedControl.svelte";
   import { applyTheme, savedTheme, type ThemeChoice } from "../../lib/theme";
@@ -15,6 +16,7 @@
     { route: "/profiles", label: "Profiles", icon: "☰" },
     { route: "/history", label: "Sessions", icon: "◷" },
     { route: "/audio", label: "Audio", icon: "♪" },
+    { route: "/models", label: "Models", icon: "◈" },
   ];
 </script>
 
@@ -24,7 +26,7 @@
       <button
         type="button" data-testid="nav-{item.label.toLowerCase()}" aria-current={view.route === item.route ? "page" : undefined}
         onclick={() => view.go(item.route)}
-        class="flex min-h-target flex-1 items-center justify-center gap-2 px-3 text-small sm:flex-none sm:justify-start
+        class="flex min-h-target min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1 text-meta sm:flex-none sm:flex-row sm:justify-start sm:gap-2 sm:px-3 sm:text-small
                {view.route === item.route ? 'font-semibold text-accent' : 'text-muted hover:text-fg'}"
       ><span aria-hidden="true">{item.icon}</span>{item.label}</button>
     {/each}
@@ -33,6 +35,7 @@
     <header class="flex min-h-14 items-center gap-2 border-b border-line bg-surface px-4">
       <h1 class="text-body font-semibold">Susurro</h1>
       <Pill testid="session-pill">{app.s.session}</Pill>
+      <RemoteModelPill />
       <span class="flex-1"></span>
       <SegmentedControl
         label="Theme" testid="theme" value={theme}

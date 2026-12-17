@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RemoteModelPill from "../../components/RemoteModelPill.svelte";
   import Button from "../../components/ui/Button.svelte";
   import Pill from "../../components/ui/Pill.svelte";
   import { media } from "../../lib/media.svelte";
@@ -35,6 +36,7 @@
   <Pill testid="session-pill" tone="live">{app.s.session}{#if elapsed}{" "}{elapsed}{/if}</Pill>
   <LaneIndicator lane="mic" />
   <LaneIndicator lane="far" />
+  <RemoteModelPill />
   {#if recording}
     <span data-testid="recording-pill"><Pill tone="danger" dot>rec{app.s.recordLevel === "audio" ? " audio" : ""}</Pill></span>
     {#if media.wide && app.s.recordLevel !== "off"}

@@ -73,6 +73,17 @@ class Served:
         asyncio.run_coroutine_threadsafe(close(), self.loop).result(timeout=5)
 
 
+def _answering_model():
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "test-model"}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ready"}}]})
+
+    return httpx.MockTransport(handler)
+
+
 class UnreachableModel(CannedHintGenerator):
     """A model server that does not answer: the prefill at Start fails."""
 
@@ -84,12 +95,16 @@ def _run_core(
     profiles: Path,
     history: HistoryStore | None = None,
     generator: CannedHintGenerator | None = None,
+    **extra,
 ) -> Iterator[Served]:
     core = Core(
         profiles=ProfileStore(profiles),
         history=history,
         recognizer=ScriptedRecognizer(script=list(SCRIPT), partial_every=2),
         generator=generator or CannedHintGenerator(chunk_delay_s=0.01),
+        # Model checks never reach the network: port 8080 may be a real server.
+        probe_transport=extra.pop("probe_transport", _answering_model()),
+        **extra,
         token=TOKEN,
         context_tokens=16384,
     )
@@ -932,3 +947,136 @@ class TestHistory:
         page.locator("main").click(position={"x": 2, "y": 2})
         page.keyboard.press("Space")
         expect(page.locator(tid("play"))).to_have_attribute("aria-label", "Pause")
+
+
+class TestModels:
+    def open_models(self, page: Page, served: Served) -> None:
+        open_home(page, served)
+        page.locator(tid("nav-models")).click()
+        expect(page.locator(tid("slot-llm"))).to_be_visible()
+
+    def connect_hints(self, page: Page, url: str | None = None) -> None:
+        page.locator(tid("slot-edit-llm")).click()
+        page.locator(tid("kind-llm-openai")).check()
+        if url:
+            page.fill(tid("url-llm"), url)
+
+    def test_three_slots_say_what_they_are(self, page: Page, served: Served) -> None:
+        self.open_models(page, served)
+        for slot in ("stt", "llm", "assistant"):
+            expect(page.locator(tid(f"slot-{slot}"))).to_be_visible()
+        # The test core runs fakes: nothing real is connected.
+        expect(page.locator(tid("slot-status-llm"))).to_have_attribute("data-status", "not-configured")
+        expect(page.locator(tid("slot-edit-llm"))).to_have_text("Connect")
+        expect(page.locator(tid("slot-what-assistant"))).to_have_text("the hint model")
+
+    def test_connect_test_and_save_a_hint_server(self, page: Page, served: Served) -> None:
+        from core.llm.openai_compat import OpenAICompatGenerator
+
+        self.open_models(page, served)
+        self.connect_hints(page)
+        page.locator(tid("fill-llm-ollama")).click()
+        expect(page.locator(tid("url-llm"))).to_have_value("http://127.0.0.1:11434")
+        page.fill(tid("model-llm"), "qwen3.5:9b")
+        page.locator(tid("slot-test-llm")).click()
+        expect(page.locator(tid("slot-test-result-llm"))).to_contain_text("Answered")
+        page.locator(tid("slot-save-llm")).click()
+        expect(page.locator(tid("slot-editor-llm"))).to_have_count(0)
+        expect(page.locator(tid("slot-what-llm"))).to_have_text("qwen3.5:9b · 127.0.0.1:11434")
+        expect(page.locator(tid("slot-llm"))).to_contain_text("from the console")
+        assert isinstance(served.core.generator, OpenAICompatGenerator)
+        assert served.core.generator.base_url == "http://127.0.0.1:11434"
+
+    def test_saving_what_is_already_there_still_closes(self, page: Page, served: Served) -> None:
+        self.open_models(page, served)
+        page.locator(tid("slot-edit-llm")).click()
+        expect(page.locator(tid("kind-llm-fake"))).to_be_checked()
+        page.locator(tid("slot-save-llm")).click()
+        expect(page.locator(tid("slot-editor-llm"))).to_have_count(0)
+
+    def test_an_address_the_core_would_refuse_is_said_before_sending(
+        self, page: Page, served: Served
+    ) -> None:
+        self.open_models(page, served)
+        self.connect_hints(page, "http://127.0.0.1:8080/v1")
+        expect(page.locator(tid("slot-issues-llm"))).to_contain_text("no path")
+        expect(page.locator(tid("slot-save-llm"))).to_be_disabled()
+
+    def test_a_remote_server_asks_first_and_then_stays_flagged(
+        self, page: Page, served: Served
+    ) -> None:
+        self.open_models(page, served)
+        self.connect_hints(page, "http://8.8.8.8:8080")
+        page.locator(tid("slot-save-llm")).click()
+        expect(page.locator(tid("confirm-remote-dialog-llm"))).to_contain_text("8.8.8.8:8080")
+        assert served.core.generator.__class__.__name__ == "CannedHintGenerator"
+        page.locator(tid("confirm-remote")).click()
+        expect(page.locator(tid("remote-pill"))).to_contain_text("remote model: 8.8.8.8:8080")
+        expect(page.locator(tid("slot-remote-llm"))).to_be_visible()
+
+    def test_a_failing_test_says_what_to_fix(self, page: Page, tmp_path: Path) -> None:
+        import httpx
+
+        def thinking(request: httpx.Request) -> httpx.Response:
+            message = {"content": "", "reasoning_content": "Let me think"}
+            return httpx.Response(200, json={"choices": [{"message": message}]})
+
+        for served in _run_core(FIXTURES, probe_transport=httpx.MockTransport(thinking)):
+            self.open_models(page, served)
+            self.connect_hints(page)
+            page.locator(tid("slot-test-llm")).click()
+            expect(page.locator(tid("slot-test-result-llm"))).to_contain_text("--reasoning off")
+
+    def test_saved_models_outlive_the_page_and_reset_goes_back_to_the_file(
+        self, page: Page, tmp_path: Path
+    ) -> None:
+        from core.models_config import ModelSettings
+
+        settings = ModelSettings.load({}, tmp_path / "models.json")
+        for served in _run_core(FIXTURES, models=settings):
+            self.open_models(page, served)
+            expect(page.locator(tid("models-reset"))).to_have_count(0)
+            self.connect_hints(page)
+            page.locator(tid("slot-save-llm")).click()
+            expect(page.locator(tid("models-overlay"))).to_contain_text("Saved from the console")
+            assert (tmp_path / "models.json").exists()
+            page.reload()
+            expect(page.locator(tid("slot-what-llm"))).to_contain_text("127.0.0.1:8080")
+            page.locator(tid("models-reset")).click()
+            page.locator(tid("confirm-reset")).click()
+            expect(page.locator(tid("slot-status-llm"))).to_have_attribute("data-status", "not-configured")
+            assert not (tmp_path / "models.json").exists()
+
+    def test_the_questions_model_is_the_hint_model_unless_separated(
+        self, page: Page, served: Served
+    ) -> None:
+        self.open_models(page, served)
+        page.locator(tid("slot-edit-assistant")).click()
+        expect(page.locator(tid("assistant-same"))).to_be_checked()
+        expect(page.locator(tid("slot-test-assistant"))).to_have_count(0)
+        page.locator(tid("assistant-same")).uncheck()
+        page.locator(tid("kind-assistant-openai")).check()
+        page.fill(tid("url-assistant"), "http://192.168.1.20:8082")
+        page.locator(tid("slot-save-assistant")).click()
+        expect(page.locator(tid("slot-what-assistant"))).to_contain_text("192.168.1.20:8082")
+        assert served.core.assistant is not None
+
+    def test_read_only_when_the_core_says_so(self, page: Page, served: Served) -> None:
+        served.core.models_editable = False
+        self.open_models(page, served)
+        expect(page.locator(tid("models-readonly"))).to_be_visible()
+        expect(page.locator(tid("slot-edit-llm"))).to_be_disabled()
+
+    def test_the_equivalent_toml_is_shown(self, page: Page, served: Served) -> None:
+        self.open_models(page, served)
+        page.locator(tid("models-toml")).locator("summary").click()
+        expect(page.locator(tid("models-toml-text"))).to_contain_text("[llm]")
+        expect(page.locator(tid("models-toml-text"))).to_contain_text("no [assistant]")
+
+    def test_home_tests_every_model(self, page: Page, served: Served) -> None:
+        open_home(page, served)
+        expect(page.locator(tid("ready-assistant"))).to_contain_text("Questions")
+        page.locator(tid("ready-test")).click()
+        # Fakes: a demo backend is "not configured", whatever the test says.
+        expect(page.locator(tid("ready-llm"))).to_contain_text("Not configured")
+        expect(page.locator(tid("ready-test"))).to_be_enabled()

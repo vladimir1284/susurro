@@ -45,6 +45,10 @@ class App {
   listingSeq = $state(0);
   errorSeq = $state(0);
   previewsPending = $state(0);
+  // The Models screen watches these: a new `models` acknowledges a save, and a
+  // check is running from this console until its answer arrives.
+  modelsSeq = $state(0);
+  checking = $state(false);
 
   private link: Link | null = null;
   private notesBeforeReconnect = new Set<string>();
@@ -80,6 +84,10 @@ class App {
     this.s = apply(before, event);
     if (event.type === "profiles") this.listingSeq++;
     if (event.type === "error") this.errorSeq++;
+    if (event.type === "models") this.modelsSeq++;
+    if (event.type === "models.checked" || event.type === "connection") this.checking = false;
+    // The core refused this console's check (one is already running) or failed it.
+    if (event.type === "error" && this.checking && /check/.test(event.detail)) this.checking = false;
     if (event.type === "preamble") this.previewsPending = Math.max(0, this.previewsPending - 1);
     if (event.type === "transcript.final" || event.type === "transcript.partial" || event.type === "note") {
       this.clockAt = { t: event.t, at: Date.now() };
@@ -215,6 +223,23 @@ class App {
   previewProfile(context: Record<string, string>): void {
     this.previewsPending++;
     this.send({ type: "profile.preview", context });
+  }
+
+  // -- models ------------------------------------------------------------------ //
+
+  saveModels(slots: { stt: unknown; llm: unknown; assistant: unknown }, confirmRemote = false): void {
+    this.send({ type: "models.save", ...slots, confirm_remote: confirmRemote });
+  }
+
+  resetModels(): void {
+    this.send({ type: "models.reset" });
+  }
+
+  // Test the models in effect, or a draft of some slots. Background in the core.
+  checkModels(draft: Record<string, unknown> = {}): void {
+    if (this.checking) return;
+    this.checking = true;
+    this.send({ type: "models.check", draft });
   }
 
   // -- recorded sessions ------------------------------------------------------ //
