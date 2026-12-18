@@ -7,6 +7,14 @@ port = 8723
 # Generate one with: python -c "import secrets; print(secrets.token_urlsafe(16))"
 token = ""
 profiles = "profiles"
+# Whether the console may change the models ([stt], [llm], [assistant]).
+# Anyone with the token could then point them elsewhere; an endpoint outside
+# this machine's networks still needs an explicit confirmation.
+models_editable = true
+# Where the console's model changes are kept. Empty: the default,
+# $XDG_STATE_HOME/susurro/models.json. false: kept only until restart.
+# They override this file for the models only; this file is never written.
+models_overlay = ""
 
 [stt]
 # "fake" needs no model and replays a script. "whisper" uses faster-whisper.

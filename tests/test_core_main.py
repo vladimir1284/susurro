@@ -57,7 +57,9 @@ class TestBackendSelection:
 
     @pytest.mark.parametrize("builder", [build_recognizer, build_generator])
     def test_an_unknown_backend_fails_loudly(self, builder) -> None:
-        with pytest.raises(SystemExit, match="unknown"):
+        from core.factory import ModelsError
+
+        with pytest.raises(ModelsError, match="unknown"):
             builder({"backend": "telepathy"})
 
 

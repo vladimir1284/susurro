@@ -36,6 +36,13 @@ from core import protocol as p
 from core.audio import DecodeError, LaneDecoder
 from core.bleed import BleedGate
 from core.devices import DeviceError, DeviceManager, LaneBusy
+from core.factory import (
+    ModelsError,
+    assistant_config,
+    build_assistant,
+    build_generator,
+    build_recognizer,
+)
 from core.llm.base import (
     AskContext,
     Assistant,
@@ -43,6 +50,7 @@ from core.llm.base import (
     HintGenerator,
     SummaryRequest,
 )
+from core.models_config import ModelSettings, endpoints, locality
 from core.session import vocabulary
 from core.session.audio import HEADER_BYTES, AudioRecorder, stereo_range, stereo_size
 from core.session.history import (
@@ -255,6 +263,14 @@ class Core:
     #: Free disk space, in bytes, below which audio recording stops by itself
     #: (``[session] audio_min_free_mb``). The transcript keeps being recorded.
     audio_min_free_bytes: int = 1024 * 1_000_000
+    #: The model configuration: core.toml plus what the console saved over
+    #: it. The default describes the fakes a test core runs with.
+    models: ModelSettings = field(default_factory=ModelSettings)
+    #: ``[server] models_editable``: whether the console may change models.
+    models_editable: bool = True
+    #: HTTP transport for ``models.check``'s probes; ``None`` is the network.
+    #: Tests put a fake server here, as ``tests/test_check.py`` does.
+    probe_transport: Any = None
 
     state: SessionState = field(default_factory=SessionState)
     decoder: LaneDecoder = field(default_factory=LaneDecoder, init=False)
@@ -284,6 +300,10 @@ class Core:
     #: ingestion and the console with it -- and a model is not safe to call
     #: from two threads at once.
     _recognizer_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+    # Held by a model change from its check to its swap, and by a start from
+    # warmup to live: a change cannot land in a call that is starting, and two
+    # changes cannot interleave.
+    _models_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
     _stt_status: str = field(default="ready", init=False)
     #: Whether the model server answered the last time anything asked it.
     #: Reported in `state`, which said "ready" unconditionally until a session
@@ -298,6 +318,13 @@ class Core:
     _hint_mode: str | None = field(default=None, init=False)
     #: First transcript line a hint carries. See ``hint_window``.
     _window_start: int = field(default=0, init=False)
+    #: ``models.check`` runs in the background, one at a time, and answers the
+    #: console that asked; it is dropped if that console goes away.
+    _check_task: asyncio.Task[None] | None = field(default=None, init=False)
+    _check_owner: ServerConnection | None = field(default=None, init=False)
+    #: Where each model endpoint is, by URL: resolving a name can take seconds,
+    #: so it is done once and when the console saves or tests.
+    _localities: dict[str, str] = field(default_factory=dict, init=False)
     #: Checkpoints are written one at a time, so an older snapshot cannot land
     #: after a newer one.
     _checkpoint_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
@@ -856,6 +883,7 @@ class Core:
         asks = [dataclasses.replace(ask) for ask in self._asks]
         user_notes = list(self._user_notes)
         await connection.send(self.profiles_event())
+        await connection.send(await self.models_event())
         await connection.send(self.state_event())
         if self.devices is not None:
             await connection.send(self.devices.devices_event())
@@ -908,6 +936,8 @@ class Core:
             pass
         finally:
             self.consoles.discard(connection)
+            if self._check_owner is connection and self._check_task is not None:
+                self._check_task.cancel()
             if self.devices is not None:
                 await self.devices.unwatch(connection)
 
@@ -1046,6 +1076,16 @@ class Core:
                 case p.NotesClear():
                     await self.clear_notes()
                     return
+                case p.ModelsRequest():
+                    await connection.send(await self.models_event())
+                    return
+                case p.ModelsSave() as command:
+                    await self.save_models(command)
+                case p.ModelsReset():
+                    await self.reset_models()
+                case p.ModelsCheck(draft=draft):
+                    await self.check_models(draft, connection)
+                    return
         except (
             TransitionError,
             ProfileError,
@@ -1053,6 +1093,8 @@ class Core:
             AskUnavailable,
             DeviceError,
             RecordingRefused,
+            ModelsError,
+            ModelsRefused,
         ) as exc:
             await connection.send(p.error(exc.code, str(exc)))
             return
@@ -1207,6 +1249,175 @@ class Core:
     def _notes_event(notes: list[UserNote]) -> str:
         return p.notes([(n.note_id, n.text, n.t) for n in notes])
 
+    # -- models ---------------------------------------------------------------- #
+
+    async def endpoint_locality(self, url: str) -> str:
+        """``local`` or ``remote`` for a model URL, resolved off the loop."""
+        if url not in self._localities:
+            try:
+                where = await asyncio.wait_for(asyncio.to_thread(locality, url), LOCALITY_TIMEOUT_S)
+            except TimeoutError:
+                where = "remote"  # in doubt, remote
+            self._localities[url] = where
+        return self._localities[url]
+
+    async def _slot_localities(self, config: dict[str, Any]) -> dict[str, str]:
+        out = {}
+        for slot, url in endpoints(config).items():
+            out[slot] = await self.endpoint_locality(url) if url else "local"
+        return out
+
+    async def models_event(self) -> str:
+        localities = await self._slot_localities(self.models.effective())
+        return p.models(
+            editable=self.models_editable,
+            overlay=self.models.overlay_state(),
+            context_tokens=self.context_tokens,
+            profile_budget_chars=self.profile_budget_chars(),
+            **self.models.public(localities),
+        )
+
+    def _refuse_model_change(self) -> None:
+        if not self.models_editable:
+            raise ModelsRefused(
+                "models cannot be changed from the console here "
+                "([server] models_editable = false)"
+            )
+        if self.state.phase is SessionPhase.LIVE:
+            raise TransitionError(
+                "models can't change during a call: the prompt is already loaded in "
+                "the model. Stop the session first."
+            )
+
+    async def save_models(self, command: p.ModelsSave) -> None:
+        """Point the core at the models the console chose.
+
+        Nothing changes unless everything works: the new backends are built
+        first, then the overlay written, then swapped in. A remote endpoint
+        needs ``confirm_remote``, checked here and not only in the console,
+        because the token is all it takes to send this command.
+        """
+        async with self._models_lock:
+            self._refuse_model_change()
+            overlay = self.models.staged(command.stt, command.llm, command.assistant)
+            config = self.models.effective(overlay)
+            remote = {
+                slot: url for slot, url in endpoints(config).items()
+                if url and await self.endpoint_locality(url) == "remote"
+            }
+            if remote and not command.confirm_remote:
+                raise ModelsRefused(
+                    "remote model endpoint needs explicit confirmation: "
+                    + ", ".join(f"{slot} at {url}" for slot, url in remote.items())
+                )
+            built = self._build_models(config)
+            self.models.commit(overlay)
+            for slot, url in remote.items():
+                log.warning("the %s model is outside this machine's networks: %s", slot, url)
+            log.info("models changed from the console")
+            await self._swap_models(config, built)
+
+    async def reset_models(self) -> None:
+        """Back to what core.toml says."""
+        async with self._models_lock:
+            self._refuse_model_change()
+            config = self.models.effective({})
+            built = self._build_models(config)
+            self.models.reset()
+            await self._swap_models(config, built)
+        log.info("models reset to the configuration file")
+
+    def _build_models(self, config: dict[str, Any]) -> dict[str, Any]:
+        """New backends for the slots whose settings changed. Raises
+        ``ModelsError`` and leaves everything as it was if one cannot be built."""
+        current = self.models.effective()
+        built: dict[str, Any] = {}
+        if config.get("stt", {}) != current.get("stt", {}):
+            built["recognizer"] = build_recognizer(config.get("stt", {}))
+        llm_changed = _model_keys(config.get("llm", {})) != _model_keys(current.get("llm", {}))
+        if llm_changed:
+            built["generator"] = build_generator(config.get("llm", {}))
+        if llm_changed or assistant_config(config) != assistant_config(current):
+            built["assistant"] = build_assistant(config)
+        return built
+
+    async def _swap_models(self, config: dict[str, Any], built: dict[str, Any]) -> None:
+        old: list[Any] = []
+        if "recognizer" in built:
+            async with self._recognizer_lock:
+                old.append(self.recognizer)
+                self.recognizer = built["recognizer"]
+        if "generator" in built:
+            old.append(self.generator)
+            self.generator = built["generator"]
+        if "assistant" in built:
+            if self.assistant is not None:
+                old.append(self.assistant)
+            self.assistant = built["assistant"]
+        self.context_tokens = int(config.get("llm", {}).get("context_tokens", 0) or 0)
+        self._llm_status = "unknown"
+        for backend in old:
+            await _close_backend(backend)
+        await self.broadcast(await self.models_event())
+        await self.broadcast(self.profiles_event())  # the profile budget follows the context
+
+    async def check_models(
+        self, draft: dict[str, dict[str, Any] | None], connection: ServerConnection
+    ) -> None:
+        """Test the models, or a draft, in the background.
+
+        The checks are blocking HTTP calls that may wait up to a minute for a
+        cold model; on the loop they would hold up every other command of
+        this console. They send no user text, only the probes of ``--check``.
+        """
+        if self._check_task is not None and not self._check_task.done():
+            raise ModelsRefused("a check is already running")
+        current = self.models.effective()
+        overlay = self.models.staged(
+            draft.get("stt", current.get("stt", {})),
+            draft.get("llm", current.get("llm", {})),
+            draft["assistant"] if "assistant" in draft else current.get("assistant"),
+        )
+        config = self.models.effective(overlay)
+        self._check_owner = connection
+        self._check_task = asyncio.create_task(self._run_check(config, connection))
+
+    async def _run_check(self, config: dict[str, Any], connection: ServerConnection) -> None:
+        from core.check import Result, check_llm, check_stt
+
+        languages = set()
+        for profile_id in self.profiles.list_ids():
+            with contextlib.suppress(ProfileError):
+                languages.add(self.profiles.load(profile_id).language)
+        separate = assistant_config(config)
+
+        transport = self.probe_transport
+
+        def run() -> list[tuple[str, Result]]:
+            out = [
+                ("stt", check_stt(config.get("stt", {}), languages, transport)),
+                ("llm", check_llm("hints", config.get("llm", {}), transport)),
+            ]
+            if separate is None:
+                out.append(("assistant", Result("ok", "questions", "answered by the hint model")))
+            else:
+                out.append(("assistant", check_llm("questions", separate, transport)))
+            return out
+
+        try:
+            results = await asyncio.to_thread(run)
+            places = await self._slot_localities(config)
+            await self._send(connection, p.models_check([
+                {
+                    "slot": slot, "status": result.status.lower(), "name": result.name,
+                    "detail": result.detail, "locality": places.get(slot, "local"),
+                }
+                for slot, result in results
+            ]))
+        finally:
+            if self._check_owner is connection:
+                self._check_owner = None
+
     async def clear_notes(self) -> None:
         """Forget the notes kept from the last session.
 
@@ -1323,31 +1534,34 @@ class Core:
         # Load the speech model before anything says the session is live. A
         # first run downloads it, which takes minutes; doing that once audio is
         # arriving stalls the server and looks exactly like a hang.
-        self._stt_status = "loading"
-        await self.broadcast(self.state_event())
-        try:
-            async with self._recognizer_lock:
-                self.recognizer.select_language(profile.language)
-                self.recognizer.select_vocabulary(vocabulary.extract(profile.context))
-                await asyncio.to_thread(self.recognizer.warmup)
-        except Exception as exc:  # noqa: BLE001 - surfaced to the console
-            # With whispercpp this is "the server is not running", the likeliest
-            # first-run mistake. Report it and stay configured so the user can
-            # fix it and press start again; an exception escaping dispatch
-            # would drop the console connection instead.
-            self._stt_status = "ready"
-            log.warning("the speech backend did not warm up: %s", exc)
-            await self.broadcast(
-                p.error(
-                    "stt_failed",
-                    f"the speech backend did not start: {exc}. The session was "
-                    f"not started; fix the backend and start again.",
+        # Under the models lock: a model change waits until the call is live
+        # (and is then refused), or this start waits until the change is done.
+        async with self._models_lock:
+            self._stt_status = "loading"
+            await self.broadcast(self.state_event())
+            try:
+                async with self._recognizer_lock:
+                    self.recognizer.select_language(profile.language)
+                    self.recognizer.select_vocabulary(vocabulary.extract(profile.context))
+                    await asyncio.to_thread(self.recognizer.warmup)
+            except Exception as exc:  # noqa: BLE001 - surfaced to the console
+                # With whispercpp this is "the server is not running", the likeliest
+                # first-run mistake. Report it and stay configured so the user can
+                # fix it and press start again; an exception escaping dispatch
+                # would drop the console connection instead.
+                self._stt_status = "ready"
+                log.warning("the speech backend did not warm up: %s", exc)
+                await self.broadcast(
+                    p.error(
+                        "stt_failed",
+                        f"the speech backend did not start: {exc}. The session was "
+                        f"not started; fix the backend and start again.",
+                    )
                 )
-            )
-            return
-        self._stt_status = "ready"
+                return
+            self._stt_status = "ready"
 
-        self.state.start()
+            self.state.start()
         self.transcript.clear()
         self._hint_text.clear()
         self._hint_started.clear()
@@ -1833,6 +2047,35 @@ class Core:
 
 class AskUnavailable(Exception):
     code = "ask_unavailable"
+
+
+class ModelsRefused(Exception):
+    """A model change the configuration or the request does not allow."""
+
+    code = "bad_request"
+
+
+#: Seconds to resolve a model server's name before calling it remote.
+LOCALITY_TIMEOUT_S = 3.0
+
+
+def _model_keys(section: dict[str, Any]) -> dict[str, Any]:
+    """The part of ``[llm]`` that decides which model answers: not the memory
+    sizes or the context declared for the profile budget."""
+    from core.models_config import ASSISTANT_SLOT_KEYS
+
+    return {k: v for k, v in section.items() if k in ASSISTANT_SLOT_KEYS}
+
+
+async def _close_backend(backend: Any) -> None:
+    """Release what a replaced backend holds (an HTTP client), if anything."""
+    try:
+        if hasattr(backend, "aclose"):
+            await backend.aclose()
+        elif hasattr(backend, "close"):
+            backend.close()
+    except Exception:  # noqa: BLE001 - it is being dropped either way
+        log.debug("closing a replaced backend failed", exc_info=True)
 
 
 class RecordingRefused(Exception):

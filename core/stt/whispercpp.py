@@ -56,6 +56,11 @@ class WhisperCppRecognizer(WhisperRecognizer):
             self._client = httpx.Client(base_url=self.base_url, timeout=self.timeout_s)
         return self._client
 
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
     def warmup(self) -> None:
         """Fail at session start if the server is not there.
 

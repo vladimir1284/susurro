@@ -167,6 +167,10 @@ Una pregunta tiene como máximo 2000 caracteres, y las vacías se rechazan.
 {"type":"profile.save","profile_id":"backend-role-acme","label":"Acme — backend senior","language":"es","mode":"conversational","context":{"resume":"…","role":"…","notes":"…"}}
 {"type":"profile.delete","profile_id":"backend-role-acme"}
 {"type":"profile.preview","context":{"resume":"…","role":"…","notes":"…"}}
+{"type":"models.request"}
+{"type":"models.save","stt":{"backend":"whispercpp","base_url":"http://127.0.0.1:8081"},"llm":{"backend":"openai","base_url":"http://127.0.0.1:8080","model":"local","temperature":0.3,"context_tokens":16384},"assistant":null,"confirm_remote":false}
+{"type":"models.reset"}
+{"type":"models.check","draft":{"llm":{"backend":"openai","base_url":"http://192.168.1.20:11434","model":"qwen3.5:9b"}}}
 ```
 
 ## Dispositivos de audio
@@ -392,6 +396,62 @@ estático que se prefillea en la
 Cambiarlo a mitad de sesión invalida esa caché y por tanto se rechaza, no se acepta en
 silencio.
 
+## Modelos
+
+La consola puede ver qué modelos usa el núcleo y, salvo con `[server] models_editable =
+false`, apuntarlo a otros sin editar `core.toml` ni reiniciar.
+
+```json
+{"type":"models","editable":true,"overlay":"active","context_tokens":16384,"profile_budget_chars":29536,"stt":{"backend":"whispercpp","base_url":"http://127.0.0.1:8081","locality":"local","source":"toml"},"llm":{"backend":"openai","base_url":"http://127.0.0.1:8080","model":"local","temperature":0.3,"context_tokens":16384,"api_key_set":false,"locality":"local","source":"overlay"},"assistant":null}
+{"type":"models.checked","results":[{"slot":"llm","status":"ok","name":"hints","detail":"http://127.0.0.1:8080 (gemma-4-E2B) answered 'ready' in 0.19 s","locality":"local"}]}
+```
+
+Una consola recibe `models` al conectar, entre `profiles` y `state`, y `models.request` lo
+vuelve a pedir. Tres espacios: `stt` (voz), `llm` (sugerencias) y `assistant` (preguntas y los
+resúmenes de una llamada larga). `assistant: null` significa que el modelo de sugerencias hace
+las dos cosas: un servidor, una caché, un preámbulo precargado, el arreglo que se ha medido.
+`source` dice de dónde salen los valores de un espacio (`default`, `toml` u `overlay`), y
+`locality` si su servidor está en las redes de esta máquina (`local`) o no (`remote`). Una
+clave de API nunca se envía; `api_key_set` dice si hay una.
+
+`models.save` envía los tres espacios. Cada uno se comprueba campo a campo: `backend` es
+`fake|whisper|whispercpp` para `stt` y `fake|openai` para los otros; `base_url` debe ser
+`http(s)://host[:puerto]`, sin ruta ni credenciales; `model` no puede estar vacío;
+`temperature` va de 0 a 2; `context_tokens` (solo el modelo de sugerencias) es el contexto con
+el que se arrancó ese servidor, y dimensiona `profile_budget_chars`. `language` no se acepta:
+lo fija cada perfil. Una `api_key` omitida conserva la que haya, `""` la quita.
+
+Guardar se rechaza con una sesión en marcha (`bad_transition`): el perfil ya está precargado
+en el modelo. Si no, el núcleo construye los backends nuevos, escribe el overlay y solo
+entonces los sustituye, así que un fallo (`models_failed`) deja funcionando los modelos
+anteriores. `llm` en `state` vuelve a `unknown`, y todas las consolas reciben `models`,
+`profiles` (el presupuesto puede haber cambiado) y `state`. `models.reset` olvida el overlay y
+vuelve a `core.toml`.
+
+Lo que guarda la consola va a un overlay, `$XDG_STATE_HOME/susurro/models.json` por defecto
+(`[server] models_overlay` lo mueve, o `false` conserva los cambios solo hasta reiniciar),
+escrito de forma atómica y legible solo por su dueño, porque puede contener una clave de API.
+Gana sobre `core.toml` en los ajustes de modelos y en nada más; `core.toml` nunca se escribe.
+`overlay` en `models` es `none`, `active` u `off`.
+
+!!! warning "Un endpoint remoto recibe la conversación"
+    Las sugerencias y las preguntas envían la transcripción y el perfil al servidor del
+    modelo. Un endpoint es `local` si su host es loopback, un rango privado (RFC 1918, enlace
+    local, IPv6 único local) o `100.64.0.0/10` (Tailscale), o un nombre cuyas direcciones lo
+    son todas; una dirección pública, o un nombre que resuelve fuera o no resuelve, es
+    `remote`. Guardar un endpoint remoto sin `confirm_remote: true` se rechaza con
+    `bad_request`, en el núcleo y no solo en la consola, porque basta el token para enviar el
+    comando. Los nombres se resuelven al guardar y al probar, no después.
+
+`models.check` prueba los modelos en segundo plano, o un `draft` de cualquiera de los
+espacios, con las mismas sondas que `susurro-core --check`: una decodificación real de medio
+segundo de silencio y una respuesta real a "Reply with the single word: ready". No se envía
+texto del usuario, así que un borrador no necesita confirmación. La respuesta,
+`models.checked`, va a la consola que preguntó, con `ok`, `warn` o `fail` y el detalle del
+núcleo por espacio. Una sonda puede esperar hasta un minuto a un modelo en frío; mientras
+tanto se responden los demás comandos. Corre una comprobación a la vez (otra es
+`bad_request`), y se descarta si la consola que la pidió se va.
+
 ## Códigos de error
 
 Todo error que envía el núcleo lleva uno de estos. La lista es exhaustiva y la comprueba un
@@ -407,7 +467,7 @@ suite.
 | `lane_busy` | Ya hay algo conectado en ese carril. |
 | `device_error` | Un comando de dispositivos llegó a un núcleo que no captura dispositivos, nombró una fuente que no existe o pidió `auto` para el carril mic. |
 | `bad_transition` | Llegó un comando en una fase de sesión que no lo permite: una sugerencia sin sesión en vivo, `session.config` estando en vivo. |
-| `bad_request` | Un perfil falta, es inválido, o no concuerda con el `session.config` que lo nombró. |
+| `bad_request` | Un perfil falta, es inválido, o no concuerda con el `session.config` que lo nombró; o un cambio de modelos no está permitido (no editable aquí, un endpoint remoto sin confirmación, una comprobación ya en curso). |
 | `llm_unavailable` | El servidor del modelo no respondió al arrancar la sesión. La transcripción sigue funcionando; las sugerencias no, hasta que vuelva. |
 | `stt_failed` | Una pasada de reconocimiento lanzó una excepción, o el motor de voz no arrancó en `session.start` (la sesión sigue en `configured`). Si fue una pasada, el carril sigue en pie: un tropiezo de transcripción no debe convertirse en un micrófono muerto el resto de la llamada. |
 | `history_failed` | La grabación está desactivada, o una sesión grabada falta o no se puede leer. |
@@ -415,6 +475,7 @@ suite.
 | `ask_failed` | Responder una pregunta lanzó una excepción, superó una fecha límite o no produjo nada. El `ask.end` correspondiente lleva `reason: "error"`. |
 | `ask_unavailable` | El backend de modelo configurado no puede responder preguntas. Los dos que se distribuyen sí pueden. |
 | `compact_failed` | Falló el resumen de la parte anterior de la conversación. Se envía una vez hasta que un resumen salga bien; mientras tanto se reintenta cada 30 segundos. Las preguntas siguen funcionando, con menos de la llamada. |
+| `models_failed` | Los ajustes de modelos nuevos no se pudieron construir, o el overlay no se pudo escribir o borrar. Se siguen usando los modelos anteriores. |
 | `protocol_error` | Código base; no se emite directamente. |
 
 ## Perfiles

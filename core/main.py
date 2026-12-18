@@ -17,102 +17,25 @@ from typing import Any
 
 from core.bleed import BleedGate
 from core.devices import DeviceManager, default_remember_path, pulse_available
-from core.llm.base import Assistant, HintGenerator
+from core.factory import (  # noqa: F401 - re-exported for callers of core.main
+    ASSISTANT_KEYS,
+    ModelsError,
+    assistant_config,
+    build_assistant,
+    build_generator,
+    build_recognizer,
+)
+from core.models_config import ModelSettings, overlay_path
 from core.server import CONSOLE_ROOT, DEFAULT_PORT, Core, load_config, run
 from core.session import memory
 from core.session.history import HistoryStore
 from core.session.memory import ConversationMemory
 from core.session.profiles import ProfileStore
-from core.stt.base import Recognizer
 from core.vad import Detector, build_detector
 
 log = logging.getLogger("susurro.core")
 
 DEFAULT_PROFILES = Path("profiles")
-
-
-def build_recognizer(config: dict[str, Any]) -> Recognizer:
-    kind = config.get("backend", "fake")
-    if kind == "fake":
-        from core.stt.fake import ScriptedRecognizer, ScriptedUtterance
-
-        script = [
-            ScriptedUtterance(lane=item["lane"], text=item["text"],
-                              frames=item.get("frames", 25))
-            for item in config.get("script", [])
-        ]
-        return ScriptedRecognizer(script=script, language=config.get("language", "en"))
-    if kind == "whisper":
-        from core.stt.whisper import WhisperRecognizer
-
-        return WhisperRecognizer(
-            language=config.get("language", "en"),
-            model_size=config.get("model"),
-            device=config.get("device", "auto"),
-            compute_type=config.get("compute_type", "int8"),
-        )
-    if kind == "whispercpp":
-        from core.stt.whispercpp import WhisperCppRecognizer
-
-        return WhisperCppRecognizer(
-            language=config.get("language", "en"),
-            base_url=config.get("base_url", "http://127.0.0.1:8081"),
-        )
-    raise SystemExit(
-        f"unknown stt backend {kind!r}: expected 'fake', 'whisper' or 'whispercpp'"
-    )
-
-
-def build_generator(config: dict[str, Any]) -> HintGenerator:
-    kind = config.get("backend", "fake")
-    if kind == "fake":
-        from core.llm.fake import CannedHintGenerator
-
-        return CannedHintGenerator(chunk_delay_s=config.get("chunk_delay_s", 0.05))
-    if kind == "openai":
-        from core.llm.openai_compat import OpenAICompatGenerator
-
-        return OpenAICompatGenerator(
-            base_url=config.get("base_url", "http://127.0.0.1:8080"),
-            model=config.get("model", "local"),
-            api_key=config.get("api_key", ""),
-            temperature=config.get("temperature", 0.3),
-        )
-    raise SystemExit(f"unknown llm backend {kind!r}: expected 'fake' or 'openai'")
-
-
-#: The connection settings an ``[assistant]`` section may override. Everything
-#: else in ``[llm]`` (the hint window, the memory sizes) is not about which
-#: model answers.
-ASSISTANT_KEYS = ("backend", "base_url", "model", "api_key", "temperature", "chunk_delay_s")
-
-
-def assistant_config(config: dict[str, Any]) -> dict[str, Any] | None:
-    """The model settings for typed questions and their notes, or ``None``.
-
-    ``None`` -- no ``[assistant]`` section -- means the hint model does both,
-    which is the tested arrangement: one model server, one cache slot, one
-    prefilled preamble shared by hints, questions and summaries. A section
-    starts from ``[llm]`` and overrides what it names, so pointing questions at
-    a second server is one line.
-    """
-    section = config.get("assistant")
-    if not section:
-        return None
-    llm = config.get("llm", {})
-    merged = {key: llm[key] for key in ASSISTANT_KEYS if key in llm}
-    merged.update(section)
-    return merged
-
-
-def build_assistant(config: dict[str, Any]) -> Assistant | None:
-    settings = assistant_config(config)
-    if settings is None:
-        return None
-    generator = build_generator(settings)
-    if not isinstance(generator, Assistant):
-        raise SystemExit(f"the [assistant] backend {settings.get('backend')!r} cannot answer")
-    return generator
 
 
 def build_devices(section: dict[str, Any], core: Core) -> DeviceManager | None:
@@ -249,7 +172,11 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(name)s %(message)s",
     )
 
-    config = load_config(args.config)
+    toml = load_config(args.config)
+    server = toml.get("server", {})
+    models = ModelSettings.load(toml, overlay_path(server.get("models_overlay", "")))
+    # What the console saved overrides core.toml for the models; nothing else.
+    config = models.effective()
     settings = resolve(args, config)
 
     if args.check:
@@ -274,11 +201,20 @@ def main(argv: list[str] | None = None) -> int:
     if not settings["token"]:
         log.warning("no token configured; generated one for this run")
 
+    try:
+        recognizer = build_recognizer(config.get("stt", {}))
+        generator = build_generator(config.get("llm", {}))
+        assistant = build_assistant(config)
+    except ModelsError as exc:
+        raise SystemExit(str(exc)) from exc
+
     core = Core(
         profiles=ProfileStore(settings["profiles"]),
-        recognizer=build_recognizer(config.get("stt", {})),
-        generator=build_generator(config.get("llm", {})),
-        assistant=build_assistant(config),
+        recognizer=recognizer,
+        generator=generator,
+        assistant=assistant,
+        models=models,
+        models_editable=bool(server.get("models_editable", True)),
         token=token,
         detectors=build_detectors(config.get("vad", {})),
         bleed=build_bleed(config.get("vad", {})),

@@ -169,6 +169,7 @@ class TestConsoleSession:
     async def test_a_console_gets_state_on_connect(self, url: str) -> None:
         async with websockets.connect(f"{url}/console?token={TOKEN}") as ws:
             assert (await recv_json(ws))["type"] == "profiles"
+            assert (await recv_json(ws))["type"] == "models"
             event = await recv_json(ws)
             assert event["type"] == "state"
             assert event["session"] == "idle"
