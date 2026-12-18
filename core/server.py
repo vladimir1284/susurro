@@ -300,6 +300,10 @@ class Core:
     #: ingestion and the console with it -- and a model is not safe to call
     #: from two threads at once.
     _recognizer_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+    # Held by a model change from its check to its swap, and by a start from
+    # warmup to live: a change cannot land in a call that is starting, and two
+    # changes cannot interleave.
+    _models_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
     _stt_status: str = field(default="ready", init=False)
     #: Whether the model server answered the last time anything asked it.
     #: Reported in `state`, which said "ready" unconditionally until a session
@@ -1293,32 +1297,34 @@ class Core:
         needs ``confirm_remote``, checked here and not only in the console,
         because the token is all it takes to send this command.
         """
-        self._refuse_model_change()
-        overlay = self.models.staged(command.stt, command.llm, command.assistant)
-        config = self.models.effective(overlay)
-        remote = {
-            slot: url for slot, url in endpoints(config).items()
-            if url and await self.endpoint_locality(url) == "remote"
-        }
-        if remote and not command.confirm_remote:
-            raise ModelsRefused(
-                "remote model endpoint needs explicit confirmation: "
-                + ", ".join(f"{slot} at {url}" for slot, url in remote.items())
-            )
-        built = self._build_models(config)
-        self.models.commit(overlay)
-        for slot, url in remote.items():
-            log.warning("the %s model is outside this machine's networks: %s", slot, url)
-        log.info("models changed from the console")
-        await self._swap_models(config, built)
+        async with self._models_lock:
+            self._refuse_model_change()
+            overlay = self.models.staged(command.stt, command.llm, command.assistant)
+            config = self.models.effective(overlay)
+            remote = {
+                slot: url for slot, url in endpoints(config).items()
+                if url and await self.endpoint_locality(url) == "remote"
+            }
+            if remote and not command.confirm_remote:
+                raise ModelsRefused(
+                    "remote model endpoint needs explicit confirmation: "
+                    + ", ".join(f"{slot} at {url}" for slot, url in remote.items())
+                )
+            built = self._build_models(config)
+            self.models.commit(overlay)
+            for slot, url in remote.items():
+                log.warning("the %s model is outside this machine's networks: %s", slot, url)
+            log.info("models changed from the console")
+            await self._swap_models(config, built)
 
     async def reset_models(self) -> None:
         """Back to what core.toml says."""
-        self._refuse_model_change()
-        config = self.models.effective({})
-        built = self._build_models(config)
-        self.models.reset()
-        await self._swap_models(config, built)
+        async with self._models_lock:
+            self._refuse_model_change()
+            config = self.models.effective({})
+            built = self._build_models(config)
+            self.models.reset()
+            await self._swap_models(config, built)
         log.info("models reset to the configuration file")
 
     def _build_models(self, config: dict[str, Any]) -> dict[str, Any]:
@@ -1528,31 +1534,34 @@ class Core:
         # Load the speech model before anything says the session is live. A
         # first run downloads it, which takes minutes; doing that once audio is
         # arriving stalls the server and looks exactly like a hang.
-        self._stt_status = "loading"
-        await self.broadcast(self.state_event())
-        try:
-            async with self._recognizer_lock:
-                self.recognizer.select_language(profile.language)
-                self.recognizer.select_vocabulary(vocabulary.extract(profile.context))
-                await asyncio.to_thread(self.recognizer.warmup)
-        except Exception as exc:  # noqa: BLE001 - surfaced to the console
-            # With whispercpp this is "the server is not running", the likeliest
-            # first-run mistake. Report it and stay configured so the user can
-            # fix it and press start again; an exception escaping dispatch
-            # would drop the console connection instead.
-            self._stt_status = "ready"
-            log.warning("the speech backend did not warm up: %s", exc)
-            await self.broadcast(
-                p.error(
-                    "stt_failed",
-                    f"the speech backend did not start: {exc}. The session was "
-                    f"not started; fix the backend and start again.",
+        # Under the models lock: a model change waits until the call is live
+        # (and is then refused), or this start waits until the change is done.
+        async with self._models_lock:
+            self._stt_status = "loading"
+            await self.broadcast(self.state_event())
+            try:
+                async with self._recognizer_lock:
+                    self.recognizer.select_language(profile.language)
+                    self.recognizer.select_vocabulary(vocabulary.extract(profile.context))
+                    await asyncio.to_thread(self.recognizer.warmup)
+            except Exception as exc:  # noqa: BLE001 - surfaced to the console
+                # With whispercpp this is "the server is not running", the likeliest
+                # first-run mistake. Report it and stay configured so the user can
+                # fix it and press start again; an exception escaping dispatch
+                # would drop the console connection instead.
+                self._stt_status = "ready"
+                log.warning("the speech backend did not warm up: %s", exc)
+                await self.broadcast(
+                    p.error(
+                        "stt_failed",
+                        f"the speech backend did not start: {exc}. The session was "
+                        f"not started; fix the backend and start again.",
+                    )
                 )
-            )
-            return
-        self._stt_status = "ready"
+                return
+            self._stt_status = "ready"
 
-        self.state.start()
+            self.state.start()
         self.transcript.clear()
         self._hint_text.clear()
         self._hint_started.clear()
