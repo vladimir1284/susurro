@@ -30,6 +30,20 @@ describe("what is sent", () => {
     expect(payloadOf("assistant", draftOf("assistant", LLM))).not.toHaveProperty("context_tokens");
   });
 
+  it("a context core.toml never declared stays undeclared when another slot is saved", () => {
+    const { context_tokens: _, ...bare } = LLM;
+    expect(draftOf("llm", bare).contextTokens).toBeNull();
+    expect(payloadOfInfo("llm", bare)).not.toHaveProperty("context_tokens");
+    expect(payloadOfInfo("llm", { ...bare, backend: "fake" })).toEqual({ backend: "fake" });
+    expect(draftProblems("llm", draftOf("llm", bare))).toEqual([]);
+  });
+
+  it("an emptied context field sends no context, a bad one is refused", () => {
+    expect(payloadOf("llm", { ...draftOf("llm", LLM), contextTokens: null })).not.toHaveProperty("context_tokens");
+    expect(payloadOf("llm", { ...draftOf("llm", LLM), contextTokens: NaN })).not.toHaveProperty("context_tokens");
+    expect(draftProblems("llm", { ...draftOf("llm", LLM), contextTokens: 0 })).toContain("Context must be a whole number of tokens.");
+  });
+
   it("does not hand the hint model's key to a questions model started from it", () => {
     const draft = draftOf("assistant", null, LLM);
     expect(payloadOf("assistant", draft).api_key).toBe("");

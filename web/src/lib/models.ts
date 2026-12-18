@@ -52,7 +52,8 @@ export interface SlotDraft {
   device: string;
   computeType: string;
   temperature: number;
-  contextTokens: number;
+  // null: not declared, so the core sets no profile budget.
+  contextTokens: number | null;
   apiKey?: string;
 }
 
@@ -81,16 +82,24 @@ export function draftOf(slot: SlotId, info: SlotInfo | null, from?: SlotInfo | n
     device: base?.device ?? "auto",
     computeType: base?.compute_type ?? "int8",
     temperature: base?.temperature ?? 0.3,
-    contextTokens: base?.context_tokens ?? 16384,
+    // A slot already configured keeps saying what it said: a context it never
+    // declared stays undeclared, so saving another slot does not invent one.
+    contextTokens: base ? declaredContext(base.context_tokens) : 16384,
     // A questions slot started from the hint model does not carry its key.
     apiKey: info === null && from ? "" : undefined,
   };
 }
 
+// A context the core counts: a whole number above zero. Anything else is none.
+export function declaredContext(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
 // The slot as `models.save` takes it: only the fields its backend accepts.
 export function payloadOf(slot: SlotId, draft: SlotDraft): Record<string, unknown> {
   // The context is the hint server's, declared whatever answers: it sizes the profile budget.
-  if (draft.backend === "fake") return slot === "llm" ? { backend: "fake", context_tokens: draft.contextTokens } : { backend: "fake" };
+  const context = slot === "llm" ? declaredContext(draft.contextTokens) : null;
+  if (draft.backend === "fake") return context === null ? { backend: "fake" } : { backend: "fake", context_tokens: context };
   if (slot === "stt") {
     if (draft.backend === "whispercpp") return { backend: "whispercpp", base_url: draft.baseUrl.trim() };
     const out: Record<string, unknown> = { backend: "whisper", model: draft.model.trim() };
@@ -102,7 +111,7 @@ export function payloadOf(slot: SlotId, draft: SlotDraft): Record<string, unknow
     backend: "openai", base_url: draft.baseUrl.trim(), model: draft.model.trim(),
     temperature: draft.temperature,
   };
-  if (slot === "llm") out.context_tokens = draft.contextTokens;
+  if (context !== null) out.context_tokens = context;
   if (draft.apiKey !== undefined) out.api_key = draft.apiKey;
   return out;
 }
@@ -124,7 +133,10 @@ export function draftProblems(slot: SlotId, draft: SlotDraft): string[] {
     if (!draft.model.trim()) out.push("Model is empty: write the name the server expects (llama.cpp accepts any).");
     if (!(draft.temperature >= 0 && draft.temperature <= 2)) out.push("Temperature goes from 0 to 2.");
   }
-  if (slot === "llm" && draft.backend === "openai" && !(Number.isInteger(draft.contextTokens) && draft.contextTokens > 0)) {
+  // Empty is allowed: no context declared, no profile budget.
+  const ctx = draft.contextTokens;
+  const empty = ctx === null || ctx === undefined || (typeof ctx === "number" && Number.isNaN(ctx));
+  if (slot === "llm" && draft.backend === "openai" && !empty && !(Number.isInteger(ctx) && (ctx as number) > 0)) {
     out.push("Context must be a whole number of tokens.");
   }
   return out;
