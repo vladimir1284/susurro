@@ -135,7 +135,16 @@ for seconds at a time; keep it awake (`sudo pmset -a sleep 0`, see [Hardware](..
 
 ## Models saved from the console
 
-The console can change the models too, without editing this file or restarting the core
+The console's **Models** screen shows the three slots — Speech, Hints, Questions &
+summaries — with where each one runs and whether it answered. **Test models** (there and on
+Home) runs the same probes as `--check` below. **Connect** or **Edit** on a slot: where it
+runs, its address (shortcuts for the usual ports of llama.cpp, Ollama, LM Studio and vLLM;
+nothing scans the network), **Test connection**, **Save**. Questions use the hint model
+unless you untick *Use the same model as hints*. The console does not start or stop model
+servers, download models or set server flags such as `--reasoning off`: it says what to fix
+on the server when a test fails. **Equivalent core.toml** shows the same settings as text.
+
+The console can change the models without editing this file or restarting the core
 (not during a call: the profile is already loaded in the model). What it saves goes to
 `$XDG_STATE_HOME/susurro/models.json` — `~/.local/state/susurro/models.json` on most
 systems — and overrides `core.toml` for the model settings, nothing else:

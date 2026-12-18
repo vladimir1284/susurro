@@ -13,6 +13,7 @@ import type {
   AppEvent, DeviceLane, DeviceSource, Lane, Level, Probe, ProfileEntry,
   ProfileFull, RecordLevel, SessionEntry,
 } from "./protocol";
+import { fromEvent, type CheckResult, type ModelsInfo } from "./models";
 import type { Recording } from "./review";
 
 export interface Line { lane: Lane; text: string; t: number; seq: number }
@@ -96,6 +97,9 @@ export interface State {
   // that stopped being metered must not keep its last bar.
   levels: Record<string, Level>;
   export: { sessionId: string; markdown: string } | null;
+  // The models the core uses (the Models screen), and what the last test found.
+  models: ModelsInfo | null;
+  checks: CheckResult[] | null;
   errors: { code: string; detail: string }[];
 }
 
@@ -131,6 +135,8 @@ export function initial(): State {
     devices: null,
     levels: {},
     export: null,
+    models: null,
+    checks: null,
     errors: [],
   };
 }
@@ -228,6 +234,12 @@ export function apply(state: State, event: AppEvent): State {
 
     case "preamble":
       return { ...state, preamble: { chars: event.chars, text: event.text } };
+
+    case "models":
+      return { ...state, models: fromEvent(event) };
+
+    case "models.checked":
+      return { ...state, checks: event.results };
 
     case "sessions":
       return {

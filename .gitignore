@@ -21,7 +21,7 @@ node_modules/
 sessions/
 
 # Local models / captures / benchmarks
-models/
+/models/
 captures/
 *.wav
 *.gguf

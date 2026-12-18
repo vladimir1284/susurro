@@ -6,9 +6,10 @@
 //   #/live        live          #/profiles/<id>       editor
 //   #/audio       audio         #/profiles/new[/<id>] editor, new (copy of <id>)
 //   #/history     sessions      #/history/<id>        review of one session
+//   #/models      models
 
-export type Route = "/" | "/live" | "/audio" | "/profiles" | "/history";
-const ROUTES: readonly Route[] = ["/", "/live", "/audio", "/profiles", "/history"];
+export type Route = "/" | "/live" | "/audio" | "/profiles" | "/history" | "/models";
+const ROUTES: readonly Route[] = ["/", "/live", "/audio", "/profiles", "/history", "/models"];
 
 export interface Location {
   route: Route;

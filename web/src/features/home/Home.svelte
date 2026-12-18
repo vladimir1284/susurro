@@ -4,6 +4,7 @@
   import SegmentedControl from "../../components/ui/SegmentedControl.svelte";
   import { notesSpan } from "../../lib/notes-export";
   import { estimateTokens } from "../../lib/profile-size";
+  import { describe, statusOf, STATUS_TEXT } from "../../lib/models";
   import { laneHealth, linkText } from "../../lib/state";
   import { app } from "../../lib/store.svelte";
   import { view } from "../../lib/view.svelte";
@@ -21,14 +22,25 @@
     else app.startSession();
   }
 
-  const rows = $derived([
-    { id: "stt", label: "Speech", ok: s.stt === "ready", text: s.stt === "ready" ? "ready" : s.stt },
-    {
-      id: "llm", label: "Hints",
-      ok: s.llm === "ready",
-      text: s.llm === "unknown" ? "not tested yet: the first hint will try it" : s.llm === "unavailable" ? "no model server answered" : s.llm,
-    },
-  ]);
+  // One row per model slot: what it is, and what the last test or session found.
+  const rows = $derived.by(() => {
+    const m = s.models;
+    const out = [];
+    for (const [id, label] of [["stt", "Speech"], ["llm", "Hints"], ["assistant", "Questions"]] as const) {
+      const info = m ? m[id] : null;
+      const check = s.checks?.find((r) => r.slot === (id === "assistant" && info === null ? "llm" : id));
+      let status = statusOf(id, m, s.checks);
+      // A session already tried the hint model: that counts as a test.
+      if (!check && id !== "stt" && (id === "llm" || info === null) && s.llm !== "unknown" && status === "not-tested") {
+        status = s.llm === "ready" ? "ready" : "unavailable";
+      }
+      if (!check && id === "stt" && s.stt === "loading") status = "not-tested";
+      const what = m ? describe(id, info) : "";
+      const text = id === "stt" && s.stt === "loading" ? "loading speech model…" : STATUS_TEXT[status];
+      out.push({ id, label, ok: status === "ready", bad: status === "unavailable", what, text });
+    }
+    return out;
+  });
   const lanes = $derived(
     s.devices === null
       ? null
@@ -74,12 +86,17 @@
   </section>
 
   <section aria-label="Readiness" class="space-y-1">
-    <h2 class="text-small font-medium">Readiness</h2>
+    <div class="flex items-center gap-2">
+      <h2 class="flex-1 text-small font-medium">Readiness</h2>
+      <Button size="sm" variant="ghost" testid="ready-test" disabled={!s.connected || s.session === "live"} loading={app.checking} onclick={() => app.checkModels()}>Test models</Button>
+      <Button size="sm" variant="ghost" testid="ready-models" onclick={() => view.go("/models")}>Models</Button>
+    </div>
     <ul class="divide-y divide-line rounded-card border border-line bg-surface">
       {#each rows as row (row.id)}
-        <li data-testid="ready-{row.id}" class="flex items-center gap-2 px-3 py-2 text-small">
-          <span aria-hidden="true" class={row.ok ? "text-them" : "text-muted"}>{row.ok ? "✓" : "○"}</span>
-          <span class="w-20 text-muted">{row.label}</span><span>{row.text}</span>
+        <li data-testid="ready-{row.id}" class="flex flex-wrap items-center gap-x-2 px-3 py-2 text-small">
+          <span aria-hidden="true" class={row.ok ? "text-them" : row.bad ? "text-danger" : "text-muted"}>{row.ok ? "✓" : row.bad ? "✕" : "○"}</span>
+          <span class="w-20 text-muted">{row.label}</span><span class={row.bad ? "text-danger" : ""}>{row.text}</span>
+          {#if row.what}<span class="basis-full pl-7 text-meta text-muted sm:basis-auto sm:pl-0">· {row.what}</span>{/if}
         </li>
       {/each}
       <li class="flex items-center gap-2 px-3 py-2 text-small">

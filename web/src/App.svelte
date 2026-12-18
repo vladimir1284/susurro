@@ -9,6 +9,7 @@
   import ProfileEditor from "./features/profiles/ProfileEditor.svelte";
   import ProfileList from "./features/profiles/ProfileList.svelte";
   import Live from "./features/live/Live.svelte";
+  import ModelsScreen from "./features/models/ModelsScreen.svelte";
   import MenuSheet from "./features/live/MenuSheet.svelte";
   import StatusSheet from "./features/live/StatusSheet.svelte";
   import ErrorStack from "./features/shell/ErrorStack.svelte";
@@ -77,6 +78,8 @@
       {:else if view.route === "/history"}
         {#if view.args.length === 0}<HistoryList />
         {:else}{#key view.args[0]}<Review id={view.args[0]} />{/key}{/if}
+      {:else if view.route === "/models"}
+        <ModelsScreen />
       {:else if view.route === "/audio"}
         <h2 class="mb-3 text-body font-semibold">Audio</h2>
         <AudioPanel />

@@ -4,6 +4,7 @@
 // field the core adds is not here until someone adds it. Only fields the
 // console reads are typed; the rest are ignored on purpose.
 
+import type { CheckResult, SlotInfo } from "./models";
 import type { Recording } from "./review";
 
 export type Lane = "mic" | "far";
@@ -101,6 +102,9 @@ export type ServerEvent =
   | { type: "levels"; levels: Record<string, Level> }
   | { type: "context"; notes: number; literal_lines: number;
       compacting: boolean; omitted: boolean }
+  | { type: "models"; editable: boolean; overlay: string; context_tokens: number;
+      profile_budget_chars: number | null; stt: SlotInfo; llm: SlotInfo; assistant: SlotInfo | null }
+  | { type: "models.checked"; results: CheckResult[] }
   | { type: "error"; code: string; detail: string };
 
 // What the socket layer feeds the reducer on top of server events.

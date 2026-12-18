@@ -136,8 +136,18 @@ petición durante segundos; mantenlo despierto (`sudo pmset -a sleep 0`, ver
 
 ## Modelos guardados desde la consola
 
-La consola también puede cambiar los modelos, sin editar este archivo ni reiniciar el
-núcleo (no durante una llamada: el perfil ya está cargado en el modelo). Lo que guarda va a
+La pantalla **Models** de la consola muestra los tres espacios —Speech, Hints, Questions &
+summaries— con dónde corre cada uno y si respondió. **Test models** (ahí y en Inicio) lanza
+las mismas sondas que `--check`, más abajo. **Connect** o **Edit** en un espacio: dónde corre,
+su dirección (atajos con los puertos habituales de llama.cpp, Ollama, LM Studio y vLLM; no se
+escanea la red), **Test connection**, **Save**. Las preguntas usan el modelo de sugerencias
+salvo que desmarques *Use the same model as hints*. La consola no arranca ni para servidores
+de modelos, no descarga modelos ni cambia opciones del servidor como `--reasoning off`: dice
+qué corregir en el servidor cuando una prueba falla. **Equivalent core.toml** muestra los
+mismos ajustes como texto.
+
+La consola puede cambiar los modelos sin editar este archivo ni reiniciar el núcleo (no
+durante una llamada: el perfil ya está cargado en el modelo). Lo que guarda va a
 `$XDG_STATE_HOME/susurro/models.json` —`~/.local/state/susurro/models.json` en la mayoría de
 sistemas— y sustituye a `core.toml` en los ajustes de modelos, en nada más:
 
