@@ -387,6 +387,28 @@ class TestSave:
         assert isinstance(core.generator, CannedHintGenerator)
         await ws.close()
 
+    async def test_refused_when_it_arrives_while_the_call_starts(self, url: str, core: Core) -> None:
+        # Warmup is not yet live: without the models lock a save sent now would
+        # pass the check and swap the backends once warmup let go of them.
+        gate = threading.Event()
+        core.recognizer.warmup = lambda: gate.wait(5)  # type: ignore[method-assign]
+        caller, other = await connect(url), await connect(url)
+        await caller.send('{"type":"session.config","profile_id":"en-technical-backend","language":"en","mode":"technical"}')
+        await until(caller, "state")
+        await caller.send('{"type":"session.start"}')
+        for _ in range(100):
+            if core._stt_status == "loading":
+                break
+            await asyncio.sleep(0.02)
+        await other.send(save())
+        await asyncio.sleep(0.1)
+        gate.set()
+        error = await until(other, "error")
+        assert error["code"] == "bad_transition"
+        assert isinstance(core.generator, CannedHintGenerator)
+        await caller.close()
+        await other.close()
+
     async def test_refused_when_not_editable(self, url: str, core: Core) -> None:
         core.models_editable = False
         ws = await connect(url)
