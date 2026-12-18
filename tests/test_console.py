@@ -1014,6 +1014,39 @@ class TestModels:
         expect(page.locator(tid("remote-pill"))).to_contain_text("remote model: 8.8.8.8:8080")
         expect(page.locator(tid("slot-remote-llm"))).to_be_visible()
 
+    def test_replace_with_nothing_typed_keeps_the_key(self, page: Page, served: Served) -> None:
+        self.open_models(page, served)
+        self.connect_hints(page)
+        page.fill(tid("key-llm"), "sk-secret")
+        page.locator(tid("slot-save-llm")).click()
+        expect(page.locator(tid("slot-editor-llm"))).to_have_count(0)
+        assert served.core.generator.api_key == "sk-secret"
+        page.locator(tid("slot-edit-llm")).click()
+        page.locator(tid("advanced-llm")).click()
+        page.locator(tid("key-replace-llm")).click()
+        page.fill(tid("model-llm"), "other")
+        page.locator(tid("slot-save-llm")).click()
+        expect(page.locator(tid("slot-editor-llm"))).to_have_count(0)
+        # Only Remove deletes a key: an empty Replace field is not a new key.
+        assert served.core.generator.api_key == "sk-secret"
+
+    def test_the_remote_question_names_every_remote_server(
+        self, page: Page, served: Served
+    ) -> None:
+        self.open_models(page, served)
+        self.connect_hints(page, "http://8.8.8.8:8080")
+        page.locator(tid("slot-save-llm")).click()
+        page.locator(tid("confirm-remote")).click()
+        expect(page.locator(tid("slot-remote-llm"))).to_be_visible()
+        # A local questions model: the hint server is still remote, and the
+        # confirmation covers it too, so the question has to name it.
+        page.locator(tid("slot-edit-assistant")).click()
+        page.locator(tid("assistant-same")).uncheck()
+        page.locator(tid("kind-assistant-openai")).check()
+        page.fill(tid("url-assistant"), "http://127.0.0.1:8082")
+        page.locator(tid("slot-save-assistant")).click()
+        expect(page.locator(tid("confirm-remote-dialog-assistant"))).to_contain_text("llm at http://8.8.8.8:8080")
+
     def test_a_failing_test_says_what_to_fix(self, page: Page, tmp_path: Path) -> None:
         import httpx
 

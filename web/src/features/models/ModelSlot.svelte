@@ -34,6 +34,8 @@
   let phase = $state<"idle" | "testing" | "tested" | "saving" | "saved" | "error">("idle");
   let message = $state("");
   let confirmRemote = $state(false);
+  // Every remote endpoint the core named, not only this slot's: confirming covers them all.
+  let remoteWhere = $state("");
   let seenModels = 0;
   let seenErrors = 0;
   // What the models were when Save was pressed: a `models` that only repeats
@@ -54,6 +56,13 @@
     editing = true;
   }
 
+  // The typed key does not outlive the editor.
+  function close() {
+    keyMode = "keep";
+    keyText = "";
+    editing = false;
+  }
+
   const kinds = $derived(
     slot === "stt"
       ? [
@@ -66,7 +75,9 @@
   const isLlm = $derived(slot !== "stt" && draft.backend === "openai");
 
   function withKey(): SlotDraft {
-    const apiKey = keyMode === "keep" ? undefined : keyMode === "remove" ? "" : keyText.trim();
+    // Replace with nothing typed keeps the stored key: only Remove deletes it.
+    const typed = keyText.trim();
+    const apiKey = keyMode === "remove" ? "" : keyMode === "replace" && typed ? typed : undefined;
     return { ...draft, apiKey: slot === "stt" ? undefined : apiKey ?? draft.apiKey };
   }
   const issues = $derived(slot === "assistant" && !separate ? [] : draftProblems(slot, draft));
@@ -118,6 +129,7 @@
         const last = app.s.errors.at(-1);
         if (last && last.detail.includes(REMOTE_REFUSAL)) {
           phase = "idle";
+          remoteWhere = last.detail.split(REMOTE_REFUSAL).at(-1)!.replace(/^:\s*/, "") || remoteHost;
           confirmRemote = true;
         } else {
           phase = "error";
@@ -125,7 +137,7 @@
         }
       } else if (modelsSeq !== seenModels && (unchanged || JSON.stringify(app.s.models) !== savedFrom)) {
         phase = "saved";
-        editing = false;
+        close();
       }
     });
   });
@@ -282,7 +294,7 @@
           <Button testid="slot-test-{slot}" disabled={issues.length > 0 || app.checking || !app.s.connected} loading={phase === "testing"} onclick={test}>3 · Test connection</Button>
         {/if}
         <Button variant="primary" testid="slot-save-{slot}" disabled={issues.length > 0 || phase === "saving" || !app.s.connected || locked} onclick={() => save()}>4 · Save</Button>
-        <Button variant="ghost" testid="slot-cancel-{slot}" onclick={() => (editing = false)}>Cancel</Button>
+        <Button variant="ghost" testid="slot-cancel-{slot}" onclick={close}>Cancel</Button>
       </div>
       {#if tested}
         <p class="text-small {tested.status === 'fail' ? 'text-danger' : tested.status === 'warn' ? 'text-hint' : 'text-them'}" data-testid="slot-test-result-{slot}">
@@ -299,7 +311,7 @@
 <ConfirmDialog
   testid="confirm-remote-dialog-{slot}" open={confirmRemote} onclose={() => (confirmRemote = false)}
   title="Send the conversation outside your network?"
-  body="This sends your call transcripts and profile text to {remoteHost}, outside your network. Continue?"
+  body="This sends your call transcripts and profile text to {remoteWhere || remoteHost}, outside your network. Continue?"
   choices={[
     { label: "Send it there", variant: "danger-solid", run: () => save(true), testid: "confirm-remote" },
   ]}
