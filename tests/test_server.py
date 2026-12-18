@@ -1698,9 +1698,12 @@ class TestRouting:
         # recognizer was making, in a test for the fix.
         import httpx
 
+        from core.server import CONSOLE_ROOT
+
+        script = next((CONSOLE_ROOT / "assets").glob("*.js"))  # the build's hashed bundle
         http = url.replace("ws://", "http://")
         async with httpx.AsyncClient() as client:
-            response = await client.get(f"{http}/state.js", timeout=5)
+            response = await client.get(f"{http}/assets/{script.name}", timeout=5)
         assert response.status_code == 200
         assert "javascript" in response.headers["content-type"]
 

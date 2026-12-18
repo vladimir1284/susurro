@@ -127,8 +127,7 @@ class TestConfiguration:
         assert settings["host"] == "10.0.0.1"
 
     def test_the_console_directory_can_be_chosen(self, tmp_path: Path) -> None:
-        # The new console is built to console-next/ and tried through this
-        # before it replaces the bundled one.
+        # For trying a console built somewhere else, e.g. a branch's build.
         from core.server import CONSOLE_ROOT
 
         assert resolve(build_parser().parse_args([]), {})["console"] == CONSOLE_ROOT

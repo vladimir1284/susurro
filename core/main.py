@@ -214,8 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--console-dir",
         type=Path,
         help="serve this directory as the console instead of the bundled one "
-        "(for trying the new console, built to console-next/, before it replaces "
-        "the bundled one)",
+        "(for trying a console built elsewhere)",
     )
     parser.add_argument(
         "--allow-public-bind",

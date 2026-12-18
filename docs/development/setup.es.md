@@ -24,10 +24,9 @@ susurro/
 │   ├── client.py      # un WebSocket por carril
 │   ├── main.py
 │   └── backends/      # file.py (reproducción), pulse.py, pipewire.py (nunca ejecutado)
-├── console/           # interfaz web estática, sin build; state.js es puro
-├── web/               # fuente de la consola nueva (Svelte + Tailwind); ver abajo
-├── console-next/      # su salida compilada, commiteada
-├── tokens/            # tokens de color de la consola nueva y su informe de contraste
+├── web/               # fuente de la consola (Svelte + Tailwind); ver abajo
+├── console/           # su salida compilada, commiteada; la sirve el núcleo
+├── tokens/            # tokens de color de la consola y su informe de contraste
 ├── tools/             # check_contrast.py
 ├── bench/             # arnés M0: metrics.py, report.py, run.py
 │   └── results/       # mediciones versionadas, un fichero por ejecución
@@ -178,48 +177,43 @@ sesión, lo que sirve para un marcador que entre directo a la correcta:
 | Parámetro | Significado |
 |---|---|
 | `token` | Token compartido del núcleo. Obligatorio. |
-| `profile` | Identificador de perfil a configurar al pulsar **Start**. |
-| `language` | `en` o `es`. Debe coincidir con el perfil. |
-| `mode` | `conversational`, `technical` o `business`. |
+| `profile` | Identificador de perfil a preseleccionar en Inicio. |
+| `mode` | `conversational`, `technical` o `business`: sustituye el estilo de pista del perfil. |
+
+El idioma sale siempre del perfil. Mientras una sesión está en marcha la consola solo muestra
+la pantalla en vivo: el perfil con el que corre está cargado en el modelo y no puede cambiar
+a media llamada.
 
 **Espacio** pide una sugerencia: es la tecla más grande de cualquier teclado y la única que
-puedes acertar sin mirar hacia abajo.
+puedes acertar sin mirar hacia abajo. No hace nada mientras escribes en un campo.
 
-Aparece un indicador de **latencia** en cuanto hay sugerencias medidas: la mediana del
-tiempo hasta el primer token de las últimas, verde por debajo de un segundo y ámbar por
-encima. Ese umbral es la puerta de M2, y mirarlo durante una llamada es la única forma de
+En pantallas anchas aparece un indicador de **latencia** en cuanto hay sugerencias medidas:
+la mediana del tiempo hasta el primer token de las últimas, en ámbar por encima de un
+segundo. Ese umbral es la puerta de M2, y mirarlo durante una llamada es la única forma de
 saber que una sesión está dentro del presupuesto, en vez de descubrir después que todas las
 sugerencias llegaron tarde para leerse.
 
-**History** lista las sesiones grabadas, muestra una transcripción en Markdown y la descarga
-o la borra. Borrar cuesta dos clics: no se puede deshacer, y un diálogo pesaría más de lo
-que la decisión merece. Una sesión grabada con su audio muestra su tamaño y se abre con un
-reproductor. El selector junto a **Start** elige qué graba la siguiente sesión (off,
-transcript, audio); durante la llamada muestra qué se está escribiendo y puede bajarlo sin
-parar. Mientras una sesión se graba, un indicador rojo en la cabecera lo dice
-("● recording" o "● recording audio"): lo único que un usuario no debe tener que ir a
-buscar.
+**Sessions** lista las sesiones grabadas y abre una en una revisión: la transcripción y tus
+notas en una línea de tiempo, el audio si se grabó (un clic en una línea o en una nota lo
+reproduce desde ahí), búsqueda y exportación en Markdown. Borrar una sesión, o solo su audio,
+cuesta dos pulsaciones: no se puede deshacer. El selector de Inicio elige qué graba la
+siguiente sesión (off, transcript, audio); durante la llamada se puede bajar sin parar.
+Mientras una sesión se graba, un indicador rojo `rec` (o `rec audio`) en la cabecera lo dice:
+lo único que un usuario no debe tener que ir a buscar.
 
-### La consola nueva (en curso)
+### Modificar la consola
 
-Se está construyendo una consola nueva en `web/` (Svelte 5, Tailwind 4, TypeScript) que
-sustituirá a la estática fase por fase. Se compila a `console-next/`, que está
-**commiteado**, para que usar Susurro nunca exija Node. Hoy cubre la llamada en vivo (pista,
-transcripción, notas, preguntas), Inicio (perfil, nivel de grabación, empezar, las notas de
-la última sesión), Perfiles (crear, editar, duplicar, borrar, con el tamaño de lo que el
-modelo lee primero), Sesiones (la lista, y una revisión con el audio, una línea de tiempo, la
-transcripción que sigue al audio, notas, búsqueda y exportación) y Audio. La consola
-anterior sigue siendo la que sirve el núcleo por defecto. Para probar la nueva:
-
-```bash
-.venv/bin/susurro-core --config core.toml --console-dir console-next
-```
+La fuente de la consola está en `web/` (Svelte 5, Tailwind 4, TypeScript). Se compila a
+`console/`, que está **commiteado**, para que usar Susurro nunca exija Node.
 
 Para modificarla: Node de la versión mayor de `.nvmrc`, luego `cd web && npm ci`, y
 `npm run dev` (servidor de desarrollo que reenvía el WebSocket a un núcleo en el puerto 8723;
 abre `http://localhost:5173/?token=…`), `npm run check`, `npm test` y `npm run build` para
-reescribir `console-next/`. CI falla si el build commiteado difiere de lo que produce la
-fuente.
+reescribir `console/`. CI falla si el build commiteado difiere de lo que produce la fuente.
+Commitea la fuente y el build por separado, para que el diff de la fuente se pueda leer.
+
+`--console-dir <dir>` sirve otro directorio como consola, para probar un build hecho en otro
+sitio.
 
 ## Contribuir
 
