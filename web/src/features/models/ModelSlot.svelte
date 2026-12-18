@@ -8,7 +8,7 @@
   import ConfirmDialog from "../../components/ui/ConfirmDialog.svelte";
   import Pill from "../../components/ui/Pill.svelte";
   import {
-    describe, draftOf, draftProblems, humanCheck, payloadOf, payloadOfInfo, QUICK_FILL, REMOTE_REFUSAL,
+    declaredContext, describe, draftOf, draftProblems, humanCheck, payloadOf, payloadOfInfo, QUICK_FILL, REMOTE_REFUSAL,
     statusOf, STATUS_TEXT, type SlotDraft, type SlotId, type SlotInfo,
   } from "../../lib/models";
   import { app } from "../../lib/store.svelte";
@@ -270,6 +270,9 @@
                 <input id="ctx-{slot}" type="number" min="1" step="1024" bind:value={draft.contextTokens} data-testid="context-{slot}"
                   class="mt-1 min-h-target w-32 rounded-control border border-line-strong bg-raised px-3 text-body" />
                 <p class="mt-1 text-meta text-muted">Set the same size you gave the server (<code>--ctx-size</code>): the core cannot ask it. It sizes the profile meter.</p>
+                {#if declaredContext(draft.contextTokens) === null}
+                  <p class="mt-1 text-meta text-muted" data-testid="context-undeclared-{slot}">Empty: not declared, so profiles have no size limit.</p>
+                {/if}
               </div>
             {/if}
             {#if slot === "stt" && draft.backend === "whisper"}

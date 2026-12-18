@@ -994,6 +994,20 @@ class TestModels:
         page.locator(tid("slot-save-llm")).click()
         expect(page.locator(tid("slot-editor-llm"))).to_have_count(0)
 
+    def test_saving_another_slot_does_not_invent_a_context(
+        self, page: Page, served: Served
+    ) -> None:
+        # The test core's configuration declares no context: no profile budget.
+        self.open_models(page, served)
+        page.locator(tid("slot-edit-stt")).click()
+        page.locator(tid("slot-save-stt")).click()
+        expect(page.locator(tid("slot-editor-stt"))).to_have_count(0)
+        assert "context_tokens" not in served.core.models.overlay["llm"]
+        assert served.core.context_tokens == 0
+        self.connect_hints(page)
+        expect(page.locator(tid("context-llm"))).to_have_value("")
+        expect(page.locator(tid("context-undeclared-llm"))).to_be_visible()
+
     def test_an_address_the_core_would_refuse_is_said_before_sending(
         self, page: Page, served: Served
     ) -> None:
